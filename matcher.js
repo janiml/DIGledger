@@ -609,8 +609,10 @@
       if (/LEFT|RIGHT|\bLT\b|\bRT\b|UNILAT|\bUNI\b/.test(u)) return 'us_breast_linked_uni';
       return 'ask';
     }
-    // A diagnostic mammogram with the box: the linked ultrasound isn't on the list, so ask its side.
-    if (classify(exam).key === 'mammo_diagnostic') return 'ask';
+    // A diagnostic mammogram with the box carries a linked ultrasound. A unilateral (or one-side)
+    // diagnostic goes with a one-side ultrasound: 12. Otherwise the ultrasound's side isn't on the
+    // list, so ask.
+    if (classify(exam).key === 'mammo_diagnostic') return /UNILAT|\bUNI\b|LEFT|RIGHT|\bLT\b|\bRT\b/.test(u) && !/BILAT|BOTH/.test(u) ? 'us_breast_linked_uni' : 'ask';
     return null;
   }
 
