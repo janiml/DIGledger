@@ -543,6 +543,11 @@
       rows.forEach(r => { if (r.signedDate && r.signedDate !== '?') c[r.signedDate] = (c[r.signedDate] || 0) + 1; });
       for (const d in c) if (c[d] > bn) { bn = c[d]; best = d; }
       const fill = listDate || best;
+      // Correct an old-looking exam date only when it's the odd one out: most exams on the photo
+      // were read within two days. A page of genuinely old exams (addenda, backlog) is left alone.
+      const ages = rows.map(r => { const s = r.signedDate === '?' || !r.signedDate ? fill : r.signedDate, e = r.examDate === '?' ? s : r.examDate;
+        return s && e && e <= s ? daysBetween(e, s) : null; }).filter(a => a != null);
+      const mostlyFresh = ages.length >= 3 && ages.filter(a => a <= 2).length / ages.length >= 0.6;
       rows.forEach(r => {
         if (r.signedDate === '?' || !r.signedDate) r.signedDate = fill;
         if (r.examDate === '?') r.examDate = r.signedDate;
@@ -550,15 +555,26 @@
         // An exam a week or more older than its signing is almost always a misread day: "11/13"
         // read as "11/3" (a dropped digit, or "111312026" split the wrong way). If putting the
         // missing 1 or 2 back gives a date that fits, use it. Over a month old: don't trust it.
-        if (r.examDate && r.signedDate && daysBetween(r.examDate, r.signedDate) >= 7) {
+        if (mostlyFresh && r.examDate && r.signedDate && daysBetween(r.examDate, r.signedDate) >= 7) {
           const [y, mo, d] = r.examDate.split('-').map(Number);
           let fixed = null;
-          if (d < 10) for (const add of [10, 20, 30]) {
-            const c = y + '-' + String(mo).padStart(2, '0') + '-' + String(d + add).padStart(2, '0');
-            if (validIso(c) && c <= r.signedDate && daysBetween(c, r.signedDate) < 7) { fixed = c; break; }
+          // Blurry digits: try the days one look-alike away (9/0, 8/0, 8/9, 6/8, 5/6, 3/8: "20" for 29),
+          // or with a digit dropped or doubled ("2" for 29, "3" for 13), and keep the closest to signing.
+          const LOOK = { 0: '89', 9: '08', 8: '0963', 6: '85', 5: '6', 3: '8' };
+          const ds = String(d), alts = new Set();
+          for (let k = 0; k < ds.length; k++) for (const n of (LOOK[ds[k]] || '')) alts.add(ds.slice(0, k) + n + ds.slice(k + 1));
+          for (let k = 0; k <= ds.length; k++) for (let n = 0; n <= 9; n++) alts.add(ds.slice(0, k) + n + ds.slice(k));
+          if (ds.length === 2) { alts.add(ds[0]); alts.add(ds[1]); }
+          let bestAge = 7;
+          for (const a of alts) {
+            const dd = Number(a); if (!(dd >= 1 && dd <= 31)) continue;
+            const c = y + '-' + String(mo).padStart(2, '0') + '-' + String(dd).padStart(2, '0');
+            if (!validIso(c) || c > r.signedDate) continue;
+            const age = daysBetween(c, r.signedDate);
+            if (age < bestAge) { bestAge = age; fixed = c; }
           }
           // A misread month ("10/13" for 11/13): the same day in the signing month.
-          if (!fixed) { const sm = r.signedDate.slice(0, 8), c = sm + String(d).padStart(2, '0');
+          if (!fixed) { const c = r.signedDate.slice(0, 8) + String(d).padStart(2, '0');
             if (validIso(c) && c <= r.signedDate && daysBetween(c, r.signedDate) < 7) fixed = c; }
           if (fixed) r.examDate = fixed;
           else if (daysBetween(r.examDate, r.signedDate) > 31) r.examDate = r.signedDate;
