@@ -1,6 +1,0 @@
-# Files Cloudflare must never serve as part of the site.
-.git
-.github
-.claude
-.wrangler
-node_modules

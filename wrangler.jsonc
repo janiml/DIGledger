@@ -1,0 +1,10 @@
+// Cloudflare settings for DIG Ledger. Only the app's own files are copied into dist/ and
+// published, so the repo's history (old schedules included) is never served.
+{
+  "name": "digledger",
+  "compatibility_date": "2026-12-01",
+  "build": {
+    "command": "rm -rf dist && mkdir dist && cp index.html matcher.js schedule.js schedule.csv sw.js manifest.webmanifest favicon.png apple-touch-icon.png icon-192.png icon-512.png icon-maskable-512.png dist/"
+  },
+  "assets": { "directory": "dist" }
+}
