@@ -250,7 +250,7 @@ const dayMoney = (d) => {
   const tg = targetOn(d);
   const items = dayRows(d).map(r => ({ pts: entryPts(r), signed: r.signed || null }));
   if(hardwareOn(d)) items.push({ pts: hardwareOn(d) * M.HARDWARE_BONUS, signed: null });
-  return S.dayPay(items, tg ? tg.target : null, tg ? S.readingShift(shiftsOn(d), state.targets) : null, d);
+  return S.dayPay(items, tg ? tg.target : null, tg ? S.readingShift(shiftsOn(d), state.targets) : null, d, tg ? S.capFor(d, shiftsOn(d)) : null);
 };
 
 // ---------- render ----------
@@ -331,7 +331,7 @@ function render(){
     let meta = dayRows(k).length + (dayRows(k).length===1?' exam':' exams');
     const pay = dayMoney(k);
     if(pay && pay.off){ meta += ' · off day · ' + money(pay.dollars); if(pay.dollars) el.querySelector('.pts').classList.add('hit'); }
-    else if(tg){ meta += ' · target ' + tg.target + (tot >= tg.target ? (pay && pay.dollars ? ' · +' + (tot - tg.target) + ' = ' + money(pay.dollars) + (pay.at10 ? ' (' + pay.at10 + ' at $' + S.OFF_RATE + ')' : '') : ' · reached') : ' · ' + (tg.target - tot) + ' short'); if(tot >= tg.target) el.querySelector('.pts').classList.add('hit'); }
+    else if(tg){ meta += ' · target ' + tg.target + (tot >= tg.target ? (pay && pay.dollars ? ' · +' + (tot - tg.target) + ' = ' + money(pay.dollars) + (pay.at10 ? ' (' + pay.at10 + ' at $' + S.OFF_RATE + ')' : '') + (pay.past ? ' · ' + pay.past + ' past cap' : '') : ' · reached') : ' · ' + (tg.target - tot) + ' short'); if(tot >= tg.target) el.querySelector('.pts').classList.add('hit'); }
     el.querySelector('.meta').textContent = meta;
     el.querySelector('.pts').textContent = tot;
     el.onclick = () => { current = k; render(); window.scrollTo({top:0,behavior:'smooth'}); };
@@ -381,7 +381,7 @@ function renderGoal(){
     right.textContent = 'No target'; return;
   }
   left.innerHTML = ''; const a = document.createElement('b'); a.textContent = titleCase(tg.assignment); left.append(a);
-  right.innerHTML = 'Target <b>' + tg.target + '</b>';
+  right.innerHTML = 'Target <b>' + tg.target + '</b>' + (pay && pay.cap != null ? ' · cap +' + pay.cap : '');
   const bar = document.createElement('div'); bar.className = 'g-bar';
   const fill = document.createElement('i'); fill.style.width = (tg.target ? Math.min(100, pts / tg.target * 100) : 100) + '%'; bar.append(fill);
   const st = document.createElement('div'); st.className = 'g-row'; st.style.marginTop = '7px';
@@ -392,7 +392,11 @@ function renderGoal(){
     g.classList.add('hit'); const dollars = pay ? pay.dollars : b.dollars;
     s1.textContent = b.over ? '+' + b.over + ' over · ' + money(dollars) : 'Target reached';
     // After 100 over, work signed outside the shift's hours pays the higher rate.
-    s2.textContent = pay && pay.at10 ? pay.at10 + ' pts at ' + money(S.OFF_RATE) : b.over >= S.UNLOCK_OVER ? 'Off-shift work now ' + money(S.OFF_RATE) + '/pt' : (S.UNLOCK_OVER - b.over) + ' more unlocks ' + money(S.OFF_RATE) + ' off-shift';
+    // First 100 over pay $5; the rest, up to the cap, pay $10 for work signed outside shift hours.
+    if(pay && pay.past) s2.textContent = 'Cap reached · ' + pay.past + ' pts not paid';
+    else if(pay && pay.at10) s2.textContent = pay.at5 + ' at ' + money(S.BONUS_PER_POINT) + ' · ' + pay.at10 + ' at ' + money(S.OFF_RATE);
+    else if(b.over >= S.UNLOCK_OVER) s2.textContent = 'Off-shift work now ' + money(S.OFF_RATE) + '/pt';
+    else s2.textContent = (S.UNLOCK_OVER - b.over) + ' more unlocks ' + money(S.OFF_RATE) + ' off-shift';
   }
   else { s1.textContent = (tg.target - pts) + ' to go'; s2.textContent = money(0) + ' bonus so far'; }
   st.append(s1, s2); g.append(bar, st);
@@ -1021,7 +1025,7 @@ function setupSchedule(sheet){
 
 $('settingsBtn').onclick = () => {
   const sheet = openSheet();
-  sheet.innerHTML = '<h3>Schedule and targets</h3><div class="sub">The group schedule loads with the app. Pick your name to see each day\'s target and your bonus: $' + S.BONUS_PER_POINT + ' a point over target; $' + S.OFF_RATE + ' a point on days off, and for work signed outside your shift\'s hours once you\'re ' + S.UNLOCK_OVER + ' over. You can also load a schedule CSV yourself.</div><div class="sched-status" id="schedStatus"></div><label class="field" id="schedWhoField" hidden><span>Your name on the schedule</span><select id="schedWho"></select></label><div class="list ptable" id="tg"></div><div class="links"><button id="schedLoad">Load schedule CSV</button><button id="schedClear" hidden>Remove schedule</button><input type="file" id="schedFile" accept=".csv,text/csv,text/comma-separated-values,text/plain" hidden></div><h3>Point values</h3><div class="sub">Changes apply to exams you add from now on.</div><div class="list ptable" id="pt"></div><div class="links"><button id="resetPts">Reset to chart</button><button id="forget">Forget picks for unlisted exams</button></div><h3>Backup</h3><div class="sub">Your log lives on this phone only. Save a backup file now and then.</div><div class="links"><button id="backup">Save backup</button><button id="restore">Restore from backup</button><input type="file" id="restoreFile" accept="application/json,.json" hidden></div><div class="sheet-actions" style="grid-template-columns:1fr"><button class="btn btn-primary" id="done">Done</button></div>';
+  sheet.innerHTML = '<h3>Schedule and targets</h3><div class="sub">The group schedule loads with the app. Pick your name to see each day\'s target and your bonus: $' + S.BONUS_PER_POINT + ' a point over target; $' + S.OFF_RATE + ' a point on days off. On a shift, the first ' + S.UNLOCK_OVER + ' over pay $' + S.BONUS_PER_POINT + '; past that, work signed outside your shift\'s hours pays $' + S.OFF_RATE + ', up to the cap of ' + S.CAP_WEEKDAY + ' over on weekdays and ' + S.CAP_WEEKEND + ' on weekends and holidays. You can also load a schedule CSV yourself.</div><div class="sched-status" id="schedStatus"></div><label class="field" id="schedWhoField" hidden><span>Your name on the schedule</span><select id="schedWho"></select></label><div class="list ptable" id="tg"></div><div class="links"><button id="schedLoad">Load schedule CSV</button><button id="schedClear" hidden>Remove schedule</button><input type="file" id="schedFile" accept=".csv,text/csv,text/comma-separated-values,text/plain" hidden></div><h3>Point values</h3><div class="sub">Changes apply to exams you add from now on.</div><div class="list ptable" id="pt"></div><div class="links"><button id="resetPts">Reset to chart</button><button id="forget">Forget picks for unlisted exams</button></div><h3>Backup</h3><div class="sub">Your log lives on this phone only. Save a backup file now and then.</div><div class="links"><button id="backup">Save backup</button><button id="restore">Restore from backup</button><input type="file" id="restoreFile" accept="application/json,.json" hidden></div><div class="sheet-actions" style="grid-template-columns:1fr"><button class="btn btn-primary" id="done">Done</button></div>';
   setupSchedule(sheet);
   const pt = sheet.querySelector('#pt');
   Object.keys(M.DEFAULT_POINTS).sort((a,b)=>pointsFor(a)-pointsFor(b)).forEach(k => {
