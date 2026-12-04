@@ -1,6 +1,6 @@
 // DIG Ledger offline support.
 // App files are cached on install; the text-reading engine and fonts are cached the first time they load.
-const VERSION = 'dig-ledger-v32';
+const VERSION = 'dig-ledger-v33';
 const APP_FILES = [
   './',
   './index.html',
@@ -34,15 +34,21 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
 
   // App files: network first so updates arrive, cache when offline.
+  // Only a good answer replaces the saved copy. An error page (site down, 404) never
+  // overwrites it: the saved app is shown instead, so the log stays reachable.
   if (url.origin === self.location.origin) {
+    const fromCache = () => caches.match(req).then((hit) => hit || caches.match('./index.html'));
     event.respondWith(
       fetch(req)
         .then((res) => {
+          // A redirect is the sign-in page (session expired): show it, but don't save it.
+          if (res.redirected || res.type === 'opaqueredirect') return res;
+          if (!res.ok) return fromCache().then((hit) => hit || res);
           const copy = res.clone();
           caches.open(VERSION).then((c) => c.put(req, copy));
           return res;
         })
-        .catch(() => caches.match(req).then((hit) => hit || caches.match('./index.html')))
+        .catch(() => fromCache())
     );
     return;
   }
