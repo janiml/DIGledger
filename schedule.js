@@ -28,7 +28,7 @@
   const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 
   // People on the export who don't use the ledger (PAs, locums, office staff); left out of the name list.
-  const HIDDEN_NAMES = ['B Patel', 'Bossier', 'Coughlin', 'Johnson', 'Kardos', 'Landauer', 'Locum 1', 'Vistelle', 'Hardin'];
+  const HIDDEN_NAMES = ['B Patel', 'Bossier', 'Coughlin', 'Johnson', 'Kardos', 'Landauer', 'Locum 1', 'Vistelle', 'Hardin', 'EXECUTIVE'];
   const hiddenSet = new Set(HIDDEN_NAMES.map(n => n.toLowerCase()));
   const isListed = (name) => !hiddenSet.has(clean(name).toLowerCase());
 
