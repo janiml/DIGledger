@@ -599,12 +599,18 @@ function showReview(found, dates, photos){
 
   // Every row from every photo is shown. A row that repeats one already in this scan is
   // marked, not dropped, and can still be counted.
-  const seen = new Set(); const rows = [];
+  const seen = new Set(); const rows = []; const near = [];
+  const oneDigitOff = (a, b) => a.length === b.length && a !== b && [...a].filter((c, i) => c !== b[i]).length === 1;
   for(const f of found){
     const k = M.accessionKey(f.accession);
     const signed = signedOf(f);
     const id = examId(f.accession, f.exam, signed);
-    const repeat = id != null && seen.has(id); if(id != null) seen.add(id);
+    let repeat = id != null && seen.has(id); if(id != null) seen.add(id);
+    // The same row photographed twice can have one accession digit read differently (8 vs 3).
+    // Same exam, same signed minute and accessions one digit apart is that, not a neighbour.
+    const what = whatOf(f.exam);
+    if(!repeat && signed && k) repeat = near.some(o => o.signed === signed && o.what === what && oneDigitOff(o.k, k));
+    if(k && signed) near.push({ k, signed, what });
     const norm = M.normalize(f.exam);
     let c = M.classify(f.exam);
     let points = null, key = c.key || null;
@@ -617,6 +623,7 @@ function showReview(found, dates, photos){
     // Blue box: a breast ultrasound linked with its diagnostic mammogram.
     // choice: options the reader must pick between when the list can't tell.
     let choice = null, choiceMsg = '', noLate = false;
+    if(f.linked && !M.linkedKey(f.exam)) f.linked = false;
     if(f.linked){
       const lk = M.linkedKey(f.exam);
       if(lk === 'ask'){ choice = ['us_breast_linked_uni','us_breast_linked_bi','mammo_diagnostic']; choiceMsg = 'Linked ultrasound: one side or both?'; points = null; key = 'mammo_diagnostic'; c = { key }; }
