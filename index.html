@@ -71,7 +71,10 @@ button{cursor:pointer}
 .hw-chip.on{border-color:var(--teal);background:var(--teal-wash);color:var(--teal-ink)}
 
 .wrap{padding:18px max(16px,env(safe-area-inset-right,0px)) calc(40px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));display:flex;flex-direction:column;gap:18px}
-.actions{display:grid;grid-template-columns:1fr auto;gap:10px}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#camBtn{grid-column:1/-1}
+.shot{display:block;max-width:100%;max-height:38vh;margin:0 auto 12px;border-radius:10px;border:1px solid var(--line)}
+.shot-ok{color:var(--teal)}
 .btn{border:none;border-radius:12px;padding:14px 16px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px}
 .btn-primary{background:var(--teal);color:#fff}
 @media (prefers-color-scheme:dark){.btn-primary{color:#06292b}}
@@ -166,14 +169,16 @@ h2{font-family:var(--mono);font-size:11.5px;letter-spacing:.12em;text-transform:
   </div>
 
   <div class="actions">
-    <button class="btn btn-primary" id="scanBtn">
+    <button class="btn btn-primary" id="camBtn">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-      Add worklist photos
+      Take worklist photos
     </button>
+    <button class="btn btn-quiet" id="scanBtn">Choose photos</button>
     <button class="btn btn-quiet" id="manualBtn">By hand</button>
     <input type="file" id="fileInput" accept="image/*" multiple hidden>
+    <input type="file" id="camInput" accept="image/*" capture="environment" hidden>
   </div>
-  <p class="hint">Pick one or more photos or screenshots of Completed Jobs. Overlapping photos are fine; repeats are marked so nothing is counted twice. Patient names are never saved.</p>
+  <p class="hint">Take one photo per page of Completed Jobs: stand back a step, use 2× zoom, hold the phone straight on, no flash. Photos taken here arrive full size; ones picked from your library come in smaller and read worse. Patient names are never saved.</p>
 
   <section>
     <h2><span>Exams this day</span><span id="exportDay" role="button" tabindex="0" style="cursor:pointer;color:var(--teal)">Export CSV</span></h2>
@@ -238,6 +243,15 @@ const targetOn = (d) => S.dayTarget(shiftsOn(d), state.targets);
 const titleCase = (s) => String(s).toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase()).replace(/\b(Lc|Nfr|Ir|Dic|Wd|We|Hol|Inv|Prg|Gnv|Vip|Weg)\b/g, (m) => m.toUpperCase());
 const shiftLabel = (d) => { const s = state.schedule && S.readingShift(shiftsOn(d), state.targets); return s ? titleCase(s.assignment) : ''; };
 const money = (n) => '$' + n.toLocaleString();
+// The day's pay, or null when there's no schedule, no name picked, or the day isn't on it.
+// Off days pay every point at the higher rate; shift days split by signed time (see S.dayPay).
+const dayMoney = (d) => {
+  const sc = state.schedule; if(!sc || !sc.name || !(sc.span && sc.span[d])) return null;
+  const tg = targetOn(d);
+  const items = dayRows(d).map(r => ({ pts: entryPts(r), signed: r.signed || null }));
+  if(hardwareOn(d)) items.push({ pts: hardwareOn(d) * M.HARDWARE_BONUS, signed: null });
+  return S.dayPay(items, tg ? tg.target : null, tg ? S.readingShift(shiftsOn(d), state.targets) : null, d);
+};
 
 // ---------- render ----------
 function render(){
@@ -253,7 +267,7 @@ function render(){
     if(kd >= wkStart && kd <= new Date(wkStart.getFullYear(),wkStart.getMonth(),wkStart.getDate()+6)) wk += dayTotal(k);
     if(kd.getFullYear()===d.getFullYear() && kd.getMonth()===d.getMonth()){
       mo += dayTotal(k);
-      const tg = targetOn(k); if(tg) moBonus += S.bonus(dayTotal(k), tg.target).dollars;
+      const pay = dayMoney(k); if(pay) moBonus += pay.dollars;
     }
   }
   $('daySide').innerHTML = rows.length + (rows.length===1?' exam':' exams') + '<br>Week <b>'+wk+'</b> · Month <b>'+mo+'</b>' + (state.schedule ? '<br>Month bonus <b>'+money(moBonus)+'</b>' : '');
@@ -315,7 +329,9 @@ function render(){
     el.querySelector('.ex').textContent = prettyDay(k);
     const tg = targetOn(k), tot = dayTotal(k);
     let meta = dayRows(k).length + (dayRows(k).length===1?' exam':' exams');
-    if(tg){ const b = S.bonus(tot, tg.target); meta += ' · target ' + tg.target + (tot >= tg.target ? (b.over ? ' · +' + b.over + ' = ' + money(b.dollars) : ' · reached') : ' · ' + (tg.target - tot) + ' short'); if(tot >= tg.target) el.querySelector('.pts').classList.add('hit'); }
+    const pay = dayMoney(k);
+    if(pay && pay.off){ meta += ' · off day · ' + money(pay.dollars); if(pay.dollars) el.querySelector('.pts').classList.add('hit'); }
+    else if(tg){ meta += ' · target ' + tg.target + (tot >= tg.target ? (pay && pay.dollars ? ' · +' + (tot - tg.target) + ' = ' + money(pay.dollars) + (pay.at10 ? ' (' + pay.at10 + ' at $' + S.OFF_RATE + ')' : '') : ' · reached') : ' · ' + (tg.target - tot) + ' short'); if(tot >= tg.target) el.querySelector('.pts').classList.add('hit'); }
     el.querySelector('.meta').textContent = meta;
     el.querySelector('.pts').textContent = tot;
     el.onclick = () => { current = k; render(); window.scrollTo({top:0,behavior:'smooth'}); };
@@ -351,6 +367,15 @@ function renderGoal(){
   const row = document.createElement('div'); row.className = 'g-row';
   const left = document.createElement('span'), right = document.createElement('span');
   row.append(left, right); g.append(row);
+  const pay = dayMoney(current);
+  if(!tg && pay && pay.off){
+    const a = document.createElement('b'); a.textContent = 'Off day'; left.append(a);
+    if(shifts.length) left.append(' · ' + shifts.map(titleCase).join(' · '));
+    right.textContent = money(S.OFF_RATE) + ' per point';
+    const st = document.createElement('div'); st.className = 'g-row'; st.style.marginTop = '7px';
+    const s1 = document.createElement('span'); s1.className = 'g-status'; s1.textContent = pts ? pts + ' pts · ' + money(pay.dollars) : 'Extra work today earns ' + money(S.OFF_RATE) + ' a point';
+    st.append(s1); g.append(st); if(pts) g.classList.add('hit'); return;
+  }
   if(!tg){
     left.textContent = shifts.length ? shifts.map(titleCase).join(' · ') : 'Not on the loaded schedule';
     right.textContent = 'No target'; return;
@@ -363,7 +388,12 @@ function renderGoal(){
   const s1 = document.createElement('span'); s1.className = 'g-status';
   const s2 = document.createElement('span');
   const b = S.bonus(pts, tg.target);
-  if(pts >= tg.target){ g.classList.add('hit'); s1.textContent = b.over ? '+' + b.over + ' over · ' + money(b.dollars) : 'Target reached'; s2.textContent = money(S.BONUS_PER_POINT) + ' per point over'; }
+  if(pts >= tg.target){
+    g.classList.add('hit'); const dollars = pay ? pay.dollars : b.dollars;
+    s1.textContent = b.over ? '+' + b.over + ' over · ' + money(dollars) : 'Target reached';
+    // After 100 over, work signed outside the shift's hours pays the higher rate.
+    s2.textContent = pay && pay.at10 ? pay.at10 + ' pts at ' + money(S.OFF_RATE) : b.over >= S.UNLOCK_OVER ? 'Off-shift work now ' + money(S.OFF_RATE) + '/pt' : (S.UNLOCK_OVER - b.over) + ' more unlocks ' + money(S.OFF_RATE) + ' off-shift';
+  }
   else { s1.textContent = (tg.target - pts) + ' to go'; s2.textContent = money(0) + ' bonus so far'; }
   st.append(s1, s2); g.append(bar, st);
 }
@@ -417,7 +447,7 @@ function toast(msg, actionLabel, action){
 // ---------- sheet ----------
 function openSheet(){ $('sheet').hidden = false; document.body.style.overflow = 'hidden'; return $('sheetBody'); }
 function closeSheet(){ $('sheet').hidden = true; $('sheetBody').textContent = ''; document.body.style.overflow = ''; }
-$('sheet').addEventListener('click', (e) => { if(e.target === $('sheet') && !scanning) closeSheet(); });
+$('sheet').addEventListener('click', (e) => { if(e.target === $('sheet') && !scanning && !shots.length) closeSheet(); });
 
 // ---------- text reading ----------
 let tessLoad = null, worker = null, scanning = false;
@@ -513,6 +543,66 @@ function prepareImage(file){
 }
 
 $('scanBtn').onclick = () => $('fileInput').click();
+
+// ---------- camera: one page at a time, with a blur check right after each shot ----------
+// Sharpness: the strongest edges relative to the photo's own contrast, measured at a fixed size.
+// Sharp worklist photos score 50-100; the reader loses most rows below about 30.
+const SHARP_OK = 40;
+function sharpnessOf(img){
+  const W0 = img.naturalWidth, H0 = img.naturalHeight, sc = Math.min(1, 1200 / Math.max(W0, H0));
+  const w = Math.round(W0*sc), h = Math.round(H0*sc), n = w*h;
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, w, h);
+  const p = g.getImageData(0, 0, w, h).data, gray = new Uint8ClampedArray(n), hist = new Uint32Array(256);
+  for(let i = 0, j = 0; j < n; i += 4, j++){ const v = (0.299*p[i] + 0.587*p[i+1] + 0.114*p[i+2]) | 0; gray[j] = v; hist[v]++; }
+  const pct = (hs, q, total) => { let a = 0; for(let v = 0; v < hs.length; v++){ a += hs[v]; if(a >= total*q) return v; } return hs.length - 1; };
+  const range = Math.max(20, pct(hist, .99, n) - pct(hist, .01, n));
+  const lh = new Uint32Array(1021); let m = 0;
+  for(let y = 1; y < h-1; y++) for(let x = 1; x < w-1; x++){ const j = y*w + x; lh[Math.abs(4*gray[j] - gray[j-1] - gray[j+1] - gray[j-w] - gray[j+w])]++; m++; }
+  return Math.round(pct(lh, .99, m) / range * 100);
+}
+function sharpnessOfFile(file){
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => { let s = null; try{ s = sharpnessOf(img); }catch(e){} resolve({ score: s, url }); };
+    img.onerror = () => resolve({ score: null, url });
+    img.src = url;
+  });
+}
+let shots = [];
+const dropShots = () => { shots.forEach(s => URL.revokeObjectURL(s.url)); shots = []; };
+$('camBtn').onclick = () => { dropShots(); $('camInput').click(); };
+$('camInput').onchange = async (e) => {
+  const file = (e.target.files || [])[0]; e.target.value = ''; if(!file) return;
+  const { score, url } = await sharpnessOfFile(file);
+  showShot({ file, url, score });
+};
+function showShot(last){
+  const blurry = last && last.score != null && last.score < SHARP_OK;
+  const sheet = openSheet(); sheet.textContent = '';
+  const page = shots.length + (last && blurry ? 1 : 0) + (last && !blurry ? 1 : 0);
+  if(last && !blurry) shots.push(last);
+  const h = document.createElement('h3'); h.textContent = 'Page ' + page; sheet.append(h);
+  const sub = document.createElement('div'); sub.className = 'sub';
+  if(blurry) sub.textContent = 'This one looks blurry, and the text reader would miss rows. Retake it: hold steady, tap the screen on the text to focus, and stand back a step with 2× zoom.';
+  else { sub.className = 'sub shot-ok'; sub.textContent = (last ? 'Sharp. ' : '') + (shots.length === 1 ? '1 page' : shots.length + ' pages') + ' ready. Take the next page, or read them now.'; }
+  sheet.append(sub);
+  if(last){ const im = document.createElement('img'); im.className = 'shot'; im.alt = 'Page ' + page; im.src = last.url; sheet.append(im); }
+  const a = document.createElement('div'); a.className = 'sheet-actions';
+  const btn = (txt, cls, fn) => { const b = document.createElement('button'); b.className = 'btn ' + cls; b.textContent = txt; b.onclick = fn; a.append(b); return b; };
+  if(blurry){
+    btn('Keep anyway', 'btn-quiet', () => { shots.push(last); showShot(null); });
+    btn('Retake', 'btn-primary', () => { URL.revokeObjectURL(last.url); $('camInput').click(); });
+  } else {
+    btn('Next page', 'btn-quiet', () => $('camInput').click());
+    btn('Read ' + (shots.length === 1 ? '1 photo' : shots.length + ' photos'), 'btn-primary', () => { const files = shots.map(s => s.file); dropShots(); runScan(files); });
+  }
+  sheet.append(a);
+  const links = document.createElement('div'); links.className = 'links'; links.style.marginTop = '10px';
+  const cancel = document.createElement('button'); cancel.textContent = 'Cancel and discard ' + (shots.length + (blurry ? 1 : 0) === 1 ? 'this photo' : 'these photos');
+  cancel.onclick = () => { if(blurry) URL.revokeObjectURL(last.url); dropShots(); closeSheet(); };
+  links.append(cancel); sheet.append(links);
+}
 $('fileInput').onchange = (e) => { const files = Array.from(e.target.files||[]); e.target.value = ''; if(files.length) runScan(files); };
 
 async function runScan(files){
@@ -599,12 +689,18 @@ function showReview(found, dates, photos){
 
   // Every row from every photo is shown. A row that repeats one already in this scan is
   // marked, not dropped, and can still be counted.
-  const seen = new Set(); const rows = [];
+  const seen = new Set(); const rows = []; const near = [];
+  const oneDigitOff = (a, b) => a.length === b.length && a !== b && [...a].filter((c, i) => c !== b[i]).length === 1;
   for(const f of found){
     const k = M.accessionKey(f.accession);
     const signed = signedOf(f);
     const id = examId(f.accession, f.exam, signed);
-    const repeat = id != null && seen.has(id); if(id != null) seen.add(id);
+    let repeat = id != null && seen.has(id); if(id != null) seen.add(id);
+    // The same row photographed twice can have one accession digit read differently (8 vs 3).
+    // Same exam, same signed minute and accessions one digit apart is that, not a neighbour.
+    const what = whatOf(f.exam);
+    if(!repeat && signed && k) repeat = near.some(o => o.signed === signed && o.what === what && oneDigitOff(o.k, k));
+    if(k && signed) near.push({ k, signed, what });
     const norm = M.normalize(f.exam);
     let c = M.classify(f.exam);
     let points = null, key = c.key || null;
@@ -617,6 +713,7 @@ function showReview(found, dates, photos){
     // Blue box: a breast ultrasound linked with its diagnostic mammogram.
     // choice: options the reader must pick between when the list can't tell.
     let choice = null, choiceMsg = '', noLate = false;
+    if(f.linked && !M.linkedKey(f.exam)) f.linked = false;
     if(f.linked){
       const lk = M.linkedKey(f.exam);
       if(lk === 'ask'){ choice = ['us_breast_linked_uni','us_breast_linked_bi','mammo_diagnostic']; choiceMsg = 'Linked ultrasound: one side or both?'; points = null; key = 'mammo_diagnostic'; c = { key }; }
@@ -924,7 +1021,7 @@ function setupSchedule(sheet){
 
 $('settingsBtn').onclick = () => {
   const sheet = openSheet();
-  sheet.innerHTML = '<h3>Schedule and targets</h3><div class="sub">The group schedule loads with the app. Pick your name to see each day\'s target and your $' + S.BONUS_PER_POINT + '-per-point bonus. You can also load a schedule CSV yourself.</div><div class="sched-status" id="schedStatus"></div><label class="field" id="schedWhoField" hidden><span>Your name on the schedule</span><select id="schedWho"></select></label><div class="list ptable" id="tg"></div><div class="links"><button id="schedLoad">Load schedule CSV</button><button id="schedClear" hidden>Remove schedule</button><input type="file" id="schedFile" accept=".csv,text/csv,text/comma-separated-values,text/plain" hidden></div><h3>Point values</h3><div class="sub">Changes apply to exams you add from now on.</div><div class="list ptable" id="pt"></div><div class="links"><button id="resetPts">Reset to chart</button><button id="forget">Forget picks for unlisted exams</button></div><h3>Backup</h3><div class="sub">Your log lives on this phone only. Save a backup file now and then.</div><div class="links"><button id="backup">Save backup</button><button id="restore">Restore from backup</button><input type="file" id="restoreFile" accept="application/json,.json" hidden></div><div class="sheet-actions" style="grid-template-columns:1fr"><button class="btn btn-primary" id="done">Done</button></div>';
+  sheet.innerHTML = '<h3>Schedule and targets</h3><div class="sub">The group schedule loads with the app. Pick your name to see each day\'s target and your bonus: $' + S.BONUS_PER_POINT + ' a point over target; $' + S.OFF_RATE + ' a point on days off, and for work signed outside your shift\'s hours once you\'re ' + S.UNLOCK_OVER + ' over. You can also load a schedule CSV yourself.</div><div class="sched-status" id="schedStatus"></div><label class="field" id="schedWhoField" hidden><span>Your name on the schedule</span><select id="schedWho"></select></label><div class="list ptable" id="tg"></div><div class="links"><button id="schedLoad">Load schedule CSV</button><button id="schedClear" hidden>Remove schedule</button><input type="file" id="schedFile" accept=".csv,text/csv,text/comma-separated-values,text/plain" hidden></div><h3>Point values</h3><div class="sub">Changes apply to exams you add from now on.</div><div class="list ptable" id="pt"></div><div class="links"><button id="resetPts">Reset to chart</button><button id="forget">Forget picks for unlisted exams</button></div><h3>Backup</h3><div class="sub">Your log lives on this phone only. Save a backup file now and then.</div><div class="links"><button id="backup">Save backup</button><button id="restore">Restore from backup</button><input type="file" id="restoreFile" accept="application/json,.json" hidden></div><div class="sheet-actions" style="grid-template-columns:1fr"><button class="btn btn-primary" id="done">Done</button></div>';
   setupSchedule(sheet);
   const pt = sheet.querySelector('#pt');
   Object.keys(M.DEFAULT_POINTS).sort((a,b)=>pointsFor(a)-pointsFor(b)).forEach(k => {

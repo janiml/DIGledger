@@ -117,6 +117,7 @@
     // OCR often glues the contrast code onto the body part: "BRAINW WO", "SPINEWO", "VENOGRAMW".
     u = u.replace(/\b(BRAIN|HEAD|NECK|FACE|ORBITS?|SINUS(?:ES)?|IACS?|PITUITARY|SPINE|CHEST|ABDOMEN|ABD|PELVIS|EXTREMITY|JOINT|KNEE|SHOULDER|HIP|ANKLE|WRIST|ELBOW|VENOGRAM|ANGIOGRAM)(W\s*\/?\s*O|W)(?=[\s\/&+]|$)/g, '$1 $2');
     u = u.replace(/\bW\s*\/?\s*(AND|&|\+)\s*W\s*\/?\s*O\b|\bWITH\s*(AND|&)\s*WITHOUT\b/g, ' WWO ');
+    u = u.replace(/\bW{3,}O\b/g, ' WWO ');
     // "W WO", "W/WO", "W/W/O"
     u = u.replace(/\bW\s*\/?\s*W\s*\/?\s*O\b/g, ' WWO ');
     // Reversed order: "WO W", "WO/W", "W/O & W/", "WITHOUT AND WITH"
@@ -186,6 +187,7 @@
     }
 
     if (has(u, /\bPET\b/)) return { key: 'pet_ct' };
+    if (has(u, /\bDXA\b|\bDEXA\b|BONE\s*DENSIT/)) return { ask: 'DEXA is not on the chart' };
     if (has(u, /ARTHRO/)) return { key: 'arthrogram' };
 
     // CT
@@ -285,7 +287,7 @@
     return { ask: 'Not on the chart' };
   }
 
-  const MODALITY_START = /\b(CTA|CT|MRI|MRA|MR|US|VUC|MM|MG|MAMMO|XR|DX|CR|NM|PET|FL|IR|RF)\b/;
+  const MODALITY_START = /\b(CTA|CT|MRI|MRA|MR|US|VUC|MM|MG|MAMMO|XR|DXA|DEXA|DX|CR|NM|PET|FL|IR|RF)\b/;
   // Accession numbers look like A000002157426H; OCR often swaps 0 for O/Q/D.
   const ACCESSION = /\bA[0-9A-Z]{0,5}\d{6,}[A-Z]{0,3}\b/;
   const DATE = /\b(\d{1,2})\/(\d{1,2})\/(20\d{2})\b/;
@@ -373,7 +375,7 @@
     return u.replace(/(^|[^A-Z])[X*%A]R(?=(CHEST|FOOT|HAND|KNEE|WRIST|ANKLE|HIP|SHOULDER|ELBOW|SPINE|PELVIS|ABD|KUB|FEMUR|TIB|HUMER|FOREARM|FINGER|TOE|SKULL|RIB|NECK|SINUS|FACE)|\b)/g, '$1XR ');
   }
   // An exam name at the start of a row: a modality word followed by a real word.
-  const EXAM_START = /(?:^|[^A-Z])((?:CTA|CT|MRI|MRA|MR|US|VUC|MM|MG|XR|NM|PET|FL|IR)\s+)(?=[A-Z<]{2,})/;
+  const EXAM_START = /(?:^|[^A-Z])((?:CTA|CT|MRI|MRA|MR|US|VUC|MM|MG|XR|DXA|DEXA|NM|PET|FL|IR)\s+)(?=[A-Z<]{2,})/;
   // Words that turn up when an exam name wraps onto a second line.
   const CONT_WORDS = new Set(['AND','NECK','HEAD','CON','CONTRAST','WO','W','DOSE','LOW','MODIFIED','SWALLOW','BARIUM','PORT','RIGHT','LEFT','BILAT','NONVASCULAR','VASCULAR','LIMITED','PERF','PERFUSION','WITH','WITHOUT','CHEST','ABDOMEN','PELVIS','SPINE','ORBITS','FACE','VIEWS','VIEW','MIN','1V','2V','3V','4V','PE','RUNOFF','STONE','PROTOCOL','ENTEROGRAPHY','UROGRAM','CHOLANGIOGRAM','COMPLETE']);
   function continuation(line) {
@@ -580,10 +582,9 @@
           // A real late read looks just like a misread, so the reader decides: keep both dates on the
           // row (dateDoubt) and use the repaired one only as the starting guess.
           const readAge = daysBetween(r.examDate, r.signedDate);
-          if (fixed || readAge > 31) {
-            r.dateDoubt = { readDate: r.examDate, readAge };
-            r.examDate = fixed || r.signedDate;
-          }
+          if (fixed && readAge <= 31) r.dateDoubt = { readDate: r.examDate, readAge };
+          if (fixed) r.examDate = fixed;
+          else if (readAge > 31) r.examDate = r.signedDate;
         }
         r.ageDays = r.examDate && r.signedDate ? daysBetween(r.examDate, r.signedDate) : null;
       });
@@ -613,9 +614,16 @@
 
   // Key used to spot the same exam across overlapping screenshots, tolerant of OCR noise in the leading zeros.
   function accessionKey(a) {
-    const m = String(a || '').toUpperCase().match(/(\d{6,})([A-Z]*)$/);
-    // Last six digits plus the letters: the leading digits are the ones the reader garbles most.
-    return m ? m[1].slice(-6) + m[2] : String(a || '').toUpperCase();
+    // The number is A + 12 digits (five zeros, then the exam number) + site letters. The reader
+    // adds or drops a leading zero and reads the letters as digits ("LC" as "1", "1L"), so the
+    // key is the exam number alone: the 12-digit block, leading zeros dropped. The number is
+    // unique on its own; exams ordered together are told apart by what they are.
+    const u = String(a || '').toUpperCase();
+    const m = u.match(/^A?[0-9]*/);
+    let d = m ? m[0].replace(/^A/, '') : '';
+    if (d.length < 6) { const t = u.match(/(\d{6,})([A-Z]*)$/); return t ? t[1].slice(-6) + t[2] : u; }
+    while (d.length > 12 && d.startsWith('000000')) d = d.slice(1);
+    return d.slice(0, 12).replace(/^0+/, '');
   }
 
   const LATE_DAYS = 3, LATE_BONUS = 1, HARDWARE_BONUS = 2;
