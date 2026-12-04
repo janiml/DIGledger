@@ -243,6 +243,15 @@ const targetOn = (d) => S.dayTarget(shiftsOn(d), state.targets);
 const titleCase = (s) => String(s).toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase()).replace(/\b(Lc|Nfr|Ir|Dic|Wd|We|Hol|Inv|Prg|Gnv|Vip|Weg)\b/g, (m) => m.toUpperCase());
 const shiftLabel = (d) => { const s = state.schedule && S.readingShift(shiftsOn(d), state.targets); return s ? titleCase(s.assignment) : ''; };
 const money = (n) => '$' + n.toLocaleString();
+// The day's pay, or null when there's no schedule, no name picked, or the day isn't on it.
+// Off days pay every point at the higher rate; shift days split by signed time (see S.dayPay).
+const dayMoney = (d) => {
+  const sc = state.schedule; if(!sc || !sc.name || !(sc.span && sc.span[d])) return null;
+  const tg = targetOn(d);
+  const items = dayRows(d).map(r => ({ pts: entryPts(r), signed: r.signed || null }));
+  if(hardwareOn(d)) items.push({ pts: hardwareOn(d) * M.HARDWARE_BONUS, signed: null });
+  return S.dayPay(items, tg ? tg.target : null, tg ? S.readingShift(shiftsOn(d), state.targets) : null, d);
+};
 
 // ---------- render ----------
 function render(){
@@ -258,7 +267,7 @@ function render(){
     if(kd >= wkStart && kd <= new Date(wkStart.getFullYear(),wkStart.getMonth(),wkStart.getDate()+6)) wk += dayTotal(k);
     if(kd.getFullYear()===d.getFullYear() && kd.getMonth()===d.getMonth()){
       mo += dayTotal(k);
-      const tg = targetOn(k); if(tg) moBonus += S.bonus(dayTotal(k), tg.target).dollars;
+      const pay = dayMoney(k); if(pay) moBonus += pay.dollars;
     }
   }
   $('daySide').innerHTML = rows.length + (rows.length===1?' exam':' exams') + '<br>Week <b>'+wk+'</b> · Month <b>'+mo+'</b>' + (state.schedule ? '<br>Month bonus <b>'+money(moBonus)+'</b>' : '');
@@ -320,7 +329,9 @@ function render(){
     el.querySelector('.ex').textContent = prettyDay(k);
     const tg = targetOn(k), tot = dayTotal(k);
     let meta = dayRows(k).length + (dayRows(k).length===1?' exam':' exams');
-    if(tg){ const b = S.bonus(tot, tg.target); meta += ' · target ' + tg.target + (tot >= tg.target ? (b.over ? ' · +' + b.over + ' = ' + money(b.dollars) : ' · reached') : ' · ' + (tg.target - tot) + ' short'); if(tot >= tg.target) el.querySelector('.pts').classList.add('hit'); }
+    const pay = dayMoney(k);
+    if(pay && pay.off){ meta += ' · off day · ' + money(pay.dollars); if(pay.dollars) el.querySelector('.pts').classList.add('hit'); }
+    else if(tg){ meta += ' · target ' + tg.target + (tot >= tg.target ? (pay && pay.dollars ? ' · +' + (tot - tg.target) + ' = ' + money(pay.dollars) + (pay.at10 ? ' (' + pay.at10 + ' at $' + S.OFF_RATE + ')' : '') : ' · reached') : ' · ' + (tg.target - tot) + ' short'); if(tot >= tg.target) el.querySelector('.pts').classList.add('hit'); }
     el.querySelector('.meta').textContent = meta;
     el.querySelector('.pts').textContent = tot;
     el.onclick = () => { current = k; render(); window.scrollTo({top:0,behavior:'smooth'}); };
@@ -356,6 +367,15 @@ function renderGoal(){
   const row = document.createElement('div'); row.className = 'g-row';
   const left = document.createElement('span'), right = document.createElement('span');
   row.append(left, right); g.append(row);
+  const pay = dayMoney(current);
+  if(!tg && pay && pay.off){
+    const a = document.createElement('b'); a.textContent = 'Off day'; left.append(a);
+    if(shifts.length) left.append(' · ' + shifts.map(titleCase).join(' · '));
+    right.textContent = money(S.OFF_RATE) + ' per point';
+    const st = document.createElement('div'); st.className = 'g-row'; st.style.marginTop = '7px';
+    const s1 = document.createElement('span'); s1.className = 'g-status'; s1.textContent = pts ? pts + ' pts · ' + money(pay.dollars) : 'Extra work today earns ' + money(S.OFF_RATE) + ' a point';
+    st.append(s1); g.append(st); if(pts) g.classList.add('hit'); return;
+  }
   if(!tg){
     left.textContent = shifts.length ? shifts.map(titleCase).join(' · ') : 'Not on the loaded schedule';
     right.textContent = 'No target'; return;
@@ -368,7 +388,12 @@ function renderGoal(){
   const s1 = document.createElement('span'); s1.className = 'g-status';
   const s2 = document.createElement('span');
   const b = S.bonus(pts, tg.target);
-  if(pts >= tg.target){ g.classList.add('hit'); s1.textContent = b.over ? '+' + b.over + ' over · ' + money(b.dollars) : 'Target reached'; s2.textContent = money(S.BONUS_PER_POINT) + ' per point over'; }
+  if(pts >= tg.target){
+    g.classList.add('hit'); const dollars = pay ? pay.dollars : b.dollars;
+    s1.textContent = b.over ? '+' + b.over + ' over · ' + money(dollars) : 'Target reached';
+    // After 100 over, work signed outside the shift's hours pays the higher rate.
+    s2.textContent = pay && pay.at10 ? pay.at10 + ' pts at ' + money(S.OFF_RATE) : b.over >= S.UNLOCK_OVER ? 'Off-shift work now ' + money(S.OFF_RATE) + '/pt' : (S.UNLOCK_OVER - b.over) + ' more unlocks ' + money(S.OFF_RATE) + ' off-shift';
+  }
   else { s1.textContent = (tg.target - pts) + ' to go'; s2.textContent = money(0) + ' bonus so far'; }
   st.append(s1, s2); g.append(bar, st);
 }
@@ -996,7 +1021,7 @@ function setupSchedule(sheet){
 
 $('settingsBtn').onclick = () => {
   const sheet = openSheet();
-  sheet.innerHTML = '<h3>Schedule and targets</h3><div class="sub">The group schedule loads with the app. Pick your name to see each day\'s target and your $' + S.BONUS_PER_POINT + '-per-point bonus. You can also load a schedule CSV yourself.</div><div class="sched-status" id="schedStatus"></div><label class="field" id="schedWhoField" hidden><span>Your name on the schedule</span><select id="schedWho"></select></label><div class="list ptable" id="tg"></div><div class="links"><button id="schedLoad">Load schedule CSV</button><button id="schedClear" hidden>Remove schedule</button><input type="file" id="schedFile" accept=".csv,text/csv,text/comma-separated-values,text/plain" hidden></div><h3>Point values</h3><div class="sub">Changes apply to exams you add from now on.</div><div class="list ptable" id="pt"></div><div class="links"><button id="resetPts">Reset to chart</button><button id="forget">Forget picks for unlisted exams</button></div><h3>Backup</h3><div class="sub">Your log lives on this phone only. Save a backup file now and then.</div><div class="links"><button id="backup">Save backup</button><button id="restore">Restore from backup</button><input type="file" id="restoreFile" accept="application/json,.json" hidden></div><div class="sheet-actions" style="grid-template-columns:1fr"><button class="btn btn-primary" id="done">Done</button></div>';
+  sheet.innerHTML = '<h3>Schedule and targets</h3><div class="sub">The group schedule loads with the app. Pick your name to see each day\'s target and your bonus: $' + S.BONUS_PER_POINT + ' a point over target; $' + S.OFF_RATE + ' a point on days off, and for work signed outside your shift\'s hours once you\'re ' + S.UNLOCK_OVER + ' over. You can also load a schedule CSV yourself.</div><div class="sched-status" id="schedStatus"></div><label class="field" id="schedWhoField" hidden><span>Your name on the schedule</span><select id="schedWho"></select></label><div class="list ptable" id="tg"></div><div class="links"><button id="schedLoad">Load schedule CSV</button><button id="schedClear" hidden>Remove schedule</button><input type="file" id="schedFile" accept=".csv,text/csv,text/comma-separated-values,text/plain" hidden></div><h3>Point values</h3><div class="sub">Changes apply to exams you add from now on.</div><div class="list ptable" id="pt"></div><div class="links"><button id="resetPts">Reset to chart</button><button id="forget">Forget picks for unlisted exams</button></div><h3>Backup</h3><div class="sub">Your log lives on this phone only. Save a backup file now and then.</div><div class="links"><button id="backup">Save backup</button><button id="restore">Restore from backup</button><input type="file" id="restoreFile" accept="application/json,.json" hidden></div><div class="sheet-actions" style="grid-template-columns:1fr"><button class="btn btn-primary" id="done">Done</button></div>';
   setupSchedule(sheet);
   const pt = sheet.querySelector('#pt');
   Object.keys(M.DEFAULT_POINTS).sort((a,b)=>pointsFor(a)-pointsFor(b)).forEach(k => {
