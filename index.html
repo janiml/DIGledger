@@ -275,8 +275,10 @@ function render(){
     sel.onchange = () => { r.points = Number(sel.value); r.edited = true; save(); render(); };
     const x = document.createElement('button'); x.className = 'x'; x.textContent = '×'; x.setAttribute('aria-label','Remove');
     x.onclick = () => {
-      const removed = rows.splice(i,1)[0]; if(!rows.length) delete state.days[current]; save(); render();
-      toast('Removed ' + (removed.exam||'exam'), 'Undo', () => { (state.days[current] = state.days[current]||[]).splice(i,0,removed); save(); render(); });
+      const day = current;
+      const removed = rows.splice(i,1)[0]; if(!rows.length) delete state.days[day]; save(); render();
+      // Put it back on the day it came from, even if another day is showing by now.
+      toast('Removed ' + (removed.exam||'exam'), 'Undo', () => { (state.days[day] = state.days[day]||[]).splice(i,0,removed); current = day; save(); render(); });
     };
     el.append(t, sel, x); box.append(el);
   });
@@ -623,15 +625,23 @@ function showReview(found, dates, photos){
     // CT orbits without contrast: metal screen before MRI, or read for disease?
     if(!choice && key === 'ct_orbits' && M.orbitsNeedsAsk(f.exam)){ choice = ['ct_orbits_metal','ct_orbits']; choiceMsg = 'Metal screen before MRI, or read for disease?'; points = null; }
     // Breast biopsy / loc wire: procedure if read within a day, pathology addendum (0) later.
+    // A repaired exam date (dateDoubt) may hide a real late read: if the date as read and the
+    // repaired date would score differently, the reader picks.
+    const doubt = f.dateDoubt || null;
+    const doubtTxt = doubt ? 'Exam date read as ' + prettyDay(doubt.readDate) + ', ' + doubt.readAge + ' days before it was signed. That may be a misread of a recent date. ' : '';
     const pr = M.procedureRule(key, f.ageDays, f.addendum);
+    const prRead = doubt ? M.procedureRule(key, doubt.readAge, f.addendum) : pr;
     if(pr){
       noLate = true;
-      if(pr === 'addendum'){ choice = null; key = 'path_addendum'; points = 0; c = { key }; }
+      if(prRead !== pr){ choice = [key, 'path_addendum']; choiceMsg = doubtTxt + 'The procedure or the pathology addendum?'; points = null; }
+      else if(pr === 'addendum'){ choice = null; key = 'path_addendum'; points = 0; c = { key }; }
       else if(pr === 'ask'){ choice = [key, 'path_addendum']; choiceMsg = 'Read ' + f.ageDays + ' days after the exam: the procedure or the pathology addendum?'; points = null; }
     }
-    const late = !noLate && f.ageDays != null && f.ageDays >= M.LATE_DAYS;
+    let late = !noLate && f.ageDays != null && f.ageDays >= M.LATE_DAYS;
+    let lateAsk = null;
+    if(!noLate && doubt && (doubt.readAge >= M.LATE_DAYS) !== late){ lateAsk = { msg: doubtTxt + 'Was it read late?', readAge: doubt.readAge, fixedAge: f.ageDays }; late = null; }
     const day = S.creditDay(f.signedDate, f.signedTime, state.schedule && state.schedule.name ? state.schedule.days : null, state.targets);
-    rows.push({ signed, id, repeat, force: false, photo: f.photo, linked: !!f.linked, choice, choiceMsg, day, signedDate: f.signedDate, exam: f.exam, accession: f.accession, akey: k, key, points, ask: c.ask || null, norm, remember: !(f.unreadable || f.partial), late, ageDays: f.ageDays });
+    rows.push({ signed, id, repeat, force: false, photo: f.photo, linked: !!f.linked, choice, choiceMsg, day, signedDate: f.signedDate, exam: f.exam, accession: f.accession, akey: k, key, points, ask: c.ask || null, norm, remember: !(f.unreadable || f.partial), late, lateAsk, ageDays: f.ageDays });
   }
 
   let workDate = current;
@@ -717,6 +727,20 @@ function showReview(found, dates, photos){
       if(r.ask && !isDup){ const why = document.createElement('div'); why.className = 'why'; why.textContent = r.ask; t.append(why); }
       if(r.choice && !isDup){ const why = document.createElement('div'); why.className = 'why'; why.textContent = r.choiceMsg; t.append(why); }
       else if(r.linked && !isDup){ const why = document.createElement('div'); why.className = 'why'; why.style.color = 'var(--teal)'; why.textContent = 'Linked exam (blue box)'; t.append(why); }
+      if(r.lateAsk && !isDup){
+        const why = document.createElement('div'); why.className = 'why'; why.textContent = r.lateAsk.msg; t.append(why);
+        const ls = document.createElement('select'); ls.className = 'ptsel'; ls.style.marginTop = '6px';
+        ls.setAttribute('aria-label', 'Was ' + r.exam + ' read late?');
+        ls.append(new Option('Pick…', ''), new Option('Late · +' + M.LATE_BONUS, 'late'), new Option('Not late', 'on'));
+        ls.value = r.late == null ? '' : r.late ? 'late' : 'on';
+        ls.onchange = () => {
+          if(ls.value === 'late'){ r.late = true; r.ageDays = r.lateAsk.readAge; }
+          else if(ls.value === 'on'){ r.late = false; r.ageDays = r.lateAsk.fixedAge; }
+          else { r.late = null; r.ageDays = r.lateAsk.fixedAge; }
+          draw();
+        };
+        t.append(ls);
+      }
       const sel = r.choice ? choiceSelect(r) : pointSelect(r.points, !!r.ask); sel.className = 'ptsel';
       sel.setAttribute('aria-label','Points for '+r.exam);
       if(r.skip) sel.value = 'skip';
@@ -730,10 +754,10 @@ function showReview(found, dates, photos){
       if(isDup){ x.textContent = '+'; x.setAttribute('aria-label','Count it anyway'); x.title = 'Count it anyway'; x.onclick = () => { r.force = true; draw(); }; }
       else { x.textContent = '×'; x.setAttribute('aria-label','Leave out'); x.onclick = () => { rows.splice(rows.indexOf(r),1); draw(); }; }
       el.append(t, sel, x); list.append(el);
-      if(!isDup && !r.skip){ if(r.points==null){ open++; el.classList.add('need'); } else { n++; pts += r.points + (r.late ? M.LATE_BONUS : 0); } }
+      if(!isDup && !r.skip){ if(r.points==null || r.late==null){ open++; el.classList.add('need'); } else { n++; pts += r.points + (r.late ? M.LATE_BONUS : 0); } }
     });
-    askNote.hidden = !rows.some(r => r.ask);
-    askNote.textContent = open ? open + (open===1?' exam needs':' exams need') + ' points. Pick points or Skip. For exams not on your chart, your choice is remembered for that exam name.' : 'Your picks for exams not on the chart will be remembered for next time.';
+    askNote.hidden = !rows.some(r => r.ask || (r.lateAsk && r.late == null));
+    askNote.textContent = open ? open + (open===1?' exam needs':' exams need') + ' a pick. Pick points (or Skip), and say whether exams with an unclear date were read late. For exams not on your chart, your choice is remembered for that exam name.' : 'Your picks for exams not on the chart will be remembered for next time.';
     const kept = rows.filter(r => r.otherDate && !dayPicked && !dupOf(r, have)).length;
     const moved = {}; rows.forEach(r => { const d = dayFor(r); if(!dupOf(r, have) && d !== revDate.value) moved[d] = (moved[d]||0) + 1; });
     const movedTxt = Object.keys(moved).map(d => moved[d] + (moved[d]===1?' exam goes':' exams go') + ' to ' + prettyDay(d) + (d < revDate.value ? (shiftLabel(d) ? ' (' + shiftLabel(d) + ' shift)' : ' (overnight work counts toward the night before)') : '')).join('; ') + (Object.keys(moved).length ? '. Change the day above to put them all on one day' : '');
@@ -741,7 +765,7 @@ function showReview(found, dates, photos){
     dupNote.textContent = [keptTxt, dups ? dups + (dups===1?' looks like a repeat':' look like repeats') + ' and won\'t be counted. Tap + on one to count it anyway.' : '', movedTxt ? movedTxt + '.' : ''].filter(Boolean).join(' ');
     // While picks are missing the button stays tappable and jumps to the next exam that needs one.
     add.disabled = !open && n === 0;
-    add.textContent = open ? 'Pick points for ' + open + ' more ↓' : n ? 'Add ' + n + (n===1?' exam':' exams') + ' · ' + pts + ' pts' : 'Nothing new to add';
+    add.textContent = open ? 'Make ' + open + ' more pick' + (open===1?'':'s') + ' ↓' : n ? 'Add ' + n + (n===1?' exam':' exams') + ' · ' + pts + ' pts' : 'Nothing new to add';
   }
   revDate.onchange = () => { dayPicked = true; draw(); };
   list.addEventListener('redraw', () => draw());
@@ -755,7 +779,7 @@ function showReview(found, dates, photos){
     const have = existingKeys(); markUnmatched(); const perDay = {};
     let n = 0, pts = 0, newSpine = 0, spineDay = null;
     rows.forEach(r => {
-      if(dupOf(r, have) || r.skip || r.points==null) return;
+      if(dupOf(r, have) || r.skip || r.points==null || r.late==null) return;
       if(r.ask && r.remember) state.learned[r.norm] = r.points;
       const entry = { exam: r.exam, accession: r.accession, akey: r.akey, key: r.key || 'learned', points: r.points, source: 'scan', at: Date.now() };
       if(r.signed) entry.signed = r.signed;

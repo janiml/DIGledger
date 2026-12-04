@@ -81,9 +81,10 @@
     mr_brach_plex: [7, 'MR Brachial plexus'],
     mr_abd_wwo: [7, 'MR Abd W/ and W/O'],
     mr_joint_wwo: [7, 'MR Joint W/ and W/O'],
-    ct_iac: [7, 'CT IAC'],
+    ct_iac: [7, 'CT IAC W/ or W/O'],
     arthrogram: [7, 'CT/MR Arthrogram'],
 
+    ct_iac_wwo: [10, 'CT IAC W/ and W/O'],
     cta_aorta: [10, 'CTA Aorta'],
     cta_cap: [10, 'CTA Chest/Abd/Pelv'],
     cta_coronary: [10, 'CTA Coronary arteries'],
@@ -189,7 +190,7 @@
 
     // CT
     if (has(u, CT)) {
-      if (has(u, /\bIAC\b|INTERNAL\s*AUD/)) return { key: 'ct_iac' };
+      if (has(u, /\bIACS?\b|INTERNAL\s*AUD/)) return { key: has(u, WWO) ? 'ct_iac_wwo' : 'ct_iac' };
       if (has(u, /UROGRAM|\bCTU\b/)) return { key: 'ct_urogram' };
       if (has(u, /HI\s*-?\s*RES|HIGH\s*RES|\bHRCT\b/)) return { key: 'ct_hires_chest' };
       if (has(u, /STROKE/)) return { key: 'ct_stroke' };
@@ -367,7 +368,7 @@
 
   function fixXr(u) {
     // "USABDOMEN", "NMHEPATOBILIARY", "CTLUNG", "FLFLUOROSCOPY", "IRCVC": split the modality off.
-    u = u.replace(/(^|[^A-Z])(CT|MR|US|NM|FL|IR|MG|MM|VUC)(?=(ABD|ANGIO|BREAST|BRAIN|CHEST|CERV|CVC|DUPLEX|ELBOW|ESOPH|EXTREM|FLUORO|GUIDED|HEAD|HEPATO|KNEE|LUMBAR|LUNG|NECK|PELVI|RENAL|SCREEN|SHOULDER|SOFT|SPINE|THORA|THYROID|UPPER|VENOUS|BARIUM|BONE|CAROTID|DOPPLER|PARACENT|BIOPSY|DRAIN|TUNNEL|PORT|PICC|LOWER|OB|SCROT|TESTI|UTER|RETRO|TRANS|AORTA|STROKE|ORBIT|FACE|SINUS|PET)[A-Z]{0,30})/g, '$1$2 ');
+    u = u.replace(/(^|[^A-Z])(CT|MR|US|NM|FL|IR|MG|MM|VUC)(?=(ABD|ANGIO|BREAST|BRAIN|CHEST|IAC|CERV|CVC|DUPLEX|ELBOW|ESOPH|EXTREM|FLUORO|GUIDED|HEAD|HEPATO|KNEE|LUMBAR|LUNG|NECK|PELVI|RENAL|SCREEN|SHOULDER|SOFT|SPINE|THORA|THYROID|UPPER|VENOUS|BARIUM|BONE|CAROTID|DOPPLER|PARACENT|BIOPSY|DRAIN|TUNNEL|PORT|PICC|LOWER|OB|SCROT|TESTI|UTER|RETRO|TRANS|AORTA|STROKE|ORBIT|FACE|SINUS|PET)[A-Z]{0,30})/g, '$1$2 ');
     u = u.replace(/\b[A-Z]{10,}\b/g, unglue);
     return u.replace(/(^|[^A-Z])[X*%A]R(?=(CHEST|FOOT|HAND|KNEE|WRIST|ANKLE|HIP|SHOULDER|ELBOW|SPINE|PELVIS|ABD|KUB|FEMUR|TIB|HUMER|FOREARM|FINGER|TOE|SKULL|RIB|NECK|SINUS|FACE)|\b)/g, '$1XR ');
   }
@@ -576,8 +577,13 @@
           // A misread month ("10/13" for 11/13): the same day in the signing month.
           if (!fixed) { const c = r.signedDate.slice(0, 8) + String(d).padStart(2, '0');
             if (validIso(c) && c <= r.signedDate && daysBetween(c, r.signedDate) < 7) fixed = c; }
-          if (fixed) r.examDate = fixed;
-          else if (daysBetween(r.examDate, r.signedDate) > 31) r.examDate = r.signedDate;
+          // A real late read looks just like a misread, so the reader decides: keep both dates on the
+          // row (dateDoubt) and use the repaired one only as the starting guess.
+          const readAge = daysBetween(r.examDate, r.signedDate);
+          if (fixed || readAge > 31) {
+            r.dateDoubt = { readDate: r.examDate, readAge };
+            r.examDate = fixed || r.signedDate;
+          }
         }
         r.ageDays = r.examDate && r.signedDate ? daysBetween(r.examDate, r.signedDate) : null;
       });
