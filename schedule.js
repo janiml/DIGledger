@@ -3,10 +3,10 @@
 (function (root) {
   'use strict';
 
-  const BONUS_PER_POINT = 5;
-  // Off days: every point earns OFF_RATE. Shift days: once the day reaches target + UNLOCK_OVER,
-  // exams signed outside the shift's hours earn OFF_RATE too.
-  const OFF_RATE = 10, UNLOCK_OVER = 100;
+  // Shift days: every point over the target earns BONUS_PER_POINT, up to the day's cap.
+  // Off days: every point earns OFF_RATE.
+  const BONUS_PER_POINT = 7;
+  const OFF_RATE = 10;
 
   // Minimal CSV reader that handles quoted fields.
   function parseCsv(text) {
@@ -154,26 +154,17 @@
 
   // The day's pay. items: [{ pts, signed: 'YYYY-MM-DD minutes' | null }]; day: the day they count
   // toward (overnight work after midnight belongs to the night before). target null = off day.
-  // shift: { start, end } in hours, end past 24 for overnight. cap: most bonus points paid.
-  // Shift days: the first UNLOCK_OVER points over target pay BONUS_PER_POINT, the rest (up to the
-  // cap) pay OFF_RATE, but no more of them than the points signed outside the shift's hours.
-  // Exams with no readable time count as shift work. Off days: every point pays OFF_RATE.
+  // cap: most bonus points paid on a shift day.
+  // Shift days: every point over target pays BONUS_PER_POINT, up to the cap.
+  // Off days: every point pays OFF_RATE (no cap in the app; the group checks the day's limit).
   function dayPay(items, target, shift, day, cap) {
     const total = (items || []).reduce((s, it) => s + (it.pts || 0), 0);
-    if (target == null) return { off: true, total, over: 0, at5: 0, at10: total, past: 0, dollars: total * OFF_RATE };
-    const at = (it) => {
-      if (!it.signed) return null;
-      const [d, m] = it.signed.split(' '); if (m == null || m === '') return null;
-      const [y1, m1, d1] = day.split('-').map(Number), [y2, m2, d2] = d.split('-').map(Number);
-      return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000) * 1440 + Number(m);
-    };
-    const offShift = items.reduce((s, it) => { const t = at(it); return s + (shift && t != null && (t < shift.start * 60 || t >= shift.end * 60) ? it.pts || 0 : 0); }, 0);
+    if (target == null) return { off: true, total, over: 0, paid: total, past: 0, rate: OFF_RATE, dollars: total * OFF_RATE };
     const over = Math.max(0, total - target), paid = cap == null ? over : Math.min(over, cap);
-    const at10 = Math.min(Math.max(0, paid - UNLOCK_OVER), offShift), at5 = paid - at10;
-    return { off: false, total, over, at5, at10, past: over - paid, offShift, cap, dollars: at5 * BONUS_PER_POINT + at10 * OFF_RATE };
+    return { off: false, total, over, paid, past: over - paid, cap, rate: BONUS_PER_POINT, dollars: paid * BONUS_PER_POINT };
   }
 
-  const api = { dayPay, capFor, CAP_WEEKDAY, CAP_WEEKEND, OFF_RATE, UNLOCK_OVER, HIDDEN_NAMES, isListed, shiftHours, readingShift, creditDay, addDays, parseCsv, parseSchedule, defaultTarget, dayTarget, bonus, BONUS_PER_POINT };
+  const api = { dayPay, capFor, CAP_WEEKDAY, CAP_WEEKEND, OFF_RATE, HIDDEN_NAMES, isListed, shiftHours, readingShift, creditDay, addDays, parseCsv, parseSchedule, defaultTarget, dayTarget, bonus, BONUS_PER_POINT };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DIGSchedule = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -13,7 +13,7 @@
  */
 
 const DAYS_HEAD = ['Date', 'Month', 'Radiologist', 'Shift', 'Target', 'Exams', 'Points', 'Over target',
-  'Pts at $5', 'Pts at $10', 'Over cap (not paid)', 'Bonus $', 'Late reads', 'Hardware', 'Sent'];
+  'Paid pts over target', 'Off-day pts', 'Over cap (not paid)', 'Bonus $', 'Late reads', 'Hardware', 'Sent'];
 const EXAM_HEAD = ['Date', 'Time signed', 'Category', 'Points', 'Late', 'How added', 'Sent'];
 
 function doPost(e) {
@@ -55,7 +55,7 @@ function save(ss, who, day, d) {
   days.getRange('A:B').setNumberFormat('@');
   dropDay(days, day, 3, who);
   days.appendRow([day, day.slice(0, 7), who, s.shift || '', s.target == null ? 'off' : s.target, s.exams || 0, s.points || 0,
-    s.target == null ? '' : s.over || 0, s.at5 || 0, s.at10 || 0, s.past || 0, s.dollars || 0, s.late || 0, s.hardware || 0, now]);
+    s.target == null ? '' : s.over || 0, s.paidPts || 0, s.offPts || 0, s.past || 0, s.dollars || 0, s.late || 0, s.hardware || 0, now]);
   const last = days.getLastRow();
   if (last > 2) days.getRange(2, 1, last - 1, DAYS_HEAD.length).sort([{ column: 1, ascending: false }, { column: 3, ascending: true }]);
 
@@ -67,7 +67,7 @@ function save(ss, who, day, d) {
 
   if (!ss.getSheetByName('Months')) {
     const m = ss.insertSheet('Months');
-    m.getRange('A1').setFormula('=QUERY(Days!A:O,"select B, C, count(A), sum(F), sum(G), sum(I), sum(J), sum(K), sum(L), sum(M) where B is not null group by B, C order by B desc, C label count(A) \'Days\', sum(F) \'Exams\', sum(G) \'Points\', sum(I) \'Pts at $5\', sum(J) \'Pts at $10\', sum(K) \'Over cap\', sum(L) \'Bonus $\', sum(M) \'Late reads\'",1)');
+    m.getRange('A1').setFormula('=QUERY(Days!A:O,"select B, C, count(A), sum(F), sum(G), sum(I), sum(J), sum(K), sum(L), sum(M) where B is not null group by B, C order by B desc, C label count(A) \'Days\', sum(F) \'Exams\', sum(G) \'Points\', sum(I) \'Paid pts over target\', sum(J) \'Off-day pts\', sum(K) \'Over cap\', sum(L) \'Bonus $\', sum(M) \'Late reads\'",1)');
     m.setFrozenRows(1);
   }
 }
