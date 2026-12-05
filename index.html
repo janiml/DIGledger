@@ -1145,10 +1145,13 @@ function checkerReport(d){
 }
 // Lisa's Google Sheet: a web address from her sheet's script and the group code. A setup link
 // (the app's address + #sheet=...&code=...) fills both in on a partner's phone in one tap.
-const sheetOn = () => !!(state.sheetUrl && state.sheetCode);
+// Lisa's sheet address is built in (it isn't secret: the group code, entered on each phone, is).
+const SHEET_URL = 'https://script.google.com/macros/s/AKfycbxkgwjwJe2vhTa5xwMNp4quzIu08DAIULkwj5mQ7VRlunpEVCSOsBrvyJ4ewdTKj-eOnA/exec';
+const sheetUrl = () => state.sheetUrl || SHEET_URL;
+const sheetOn = () => !!(sheetUrl() && state.sheetCode);
 async function sendToSheet(payload){
   // Plain-text POST: no preflight, which Google's script addresses don't answer.
-  const res = await fetch(state.sheetUrl, { method: 'POST', body: JSON.stringify(Object.assign({ code: state.sheetCode }, payload)) });
+  const res = await fetch(sheetUrl(), { method: 'POST', body: JSON.stringify(Object.assign({ code: state.sheetCode }, payload)) });
   let out = null; try{ out = await res.json(); }catch(e){}
   if(!out) throw new Error('No answer from the sheet');
   if(!out.ok) throw new Error(out.error === 'code' ? 'The group code is wrong. Check it in Settings.' : 'The sheet said: ' + out.error);
@@ -1167,7 +1170,7 @@ onKey($('sendDay'), () => {
     '<div style="font-size:13.5px"><b>This is exactly what Lisa gets.</b> No patient names or accession numbers.</div>' +
     '<div style="font-size:13px;color:var(--muted);margin-bottom:-8px">Message</div><pre id="ckText" style="white-space:pre-wrap;font-size:12.5px;background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:10px;max-height:28vh;overflow:auto;margin:0"></pre>' +
     '<div style="font-size:13px;color:var(--muted);margin-bottom:-8px">Attached file: <span id="ckName"></span></div><div style="max-height:28vh;overflow:auto;border:1px solid var(--line);border-radius:10px"><table id="ckTable" style="width:100%;border-collapse:collapse;font-size:12px"></table></div>' +
-    (sheetOn() ? '<button class="btn btn-primary" id="ckSheet">Send to Lisa\'s sheet</button>' : '') + '<div class="sheet-actions"><button class="btn btn-quiet" id="ckMail">Email text only</button><button class="btn ' + (sheetOn() ? 'btn-quiet' : 'btn-primary') + '" id="ckFile">Send file</button></div><div class="links"><button id="ckCancel">Cancel</button></div>';
+    (sheetOn() ? '<button class="btn btn-primary" id="ckSheet">Send to Lisa\'s sheet</button>' : '<div style="font-size:13px;color:var(--muted)">To send straight to Lisa\'s sheet, enter the sheet group code in Settings.</div>') + '<div class="sheet-actions"><button class="btn btn-quiet" id="ckMail">Email text only</button><button class="btn ' + (sheetOn() ? 'btn-quiet' : 'btn-primary') + '" id="ckFile">Send file</button></div><div class="links"><button id="ckCancel">Cancel</button></div>';
   sheet.querySelector('#ckTo').textContent = checkerEmail();
   sheet.querySelector('#ckText').textContent = rep.text;
   sheet.querySelector('#ckName').textContent = fname;
@@ -1284,7 +1287,7 @@ $('settingsBtn').onclick = () => {
       const t = document.createElement('span'); t.className = 'ex'; t.textContent = label;
       const i = document.createElement('input'); i.type = type || 'text'; i.value = val || ''; i.style.width = '60%'; i.autocapitalize = 'off'; i.spellcheck = false;
       i.onchange = () => { set(i.value.trim()); save(); }; l.append(t, i); h.parentNode.insertBefore(l, h); };
-    field('Lisa\'s sheet address', state.sheetUrl, v => { if(v) state.sheetUrl = v; else delete state.sheetUrl; }, 'url');
+    field('Lisa\'s sheet address', sheetUrl(), v => { if(v && v !== SHEET_URL) state.sheetUrl = v; else delete state.sheetUrl; }, 'url');
     field('Sheet group code', state.sheetCode, v => { if(v) state.sheetCode = v; else delete state.sheetCode; }); }
   const pt = sheet.querySelector('#pt');
   Object.keys(M.DEFAULT_POINTS).sort((a,b)=>pointsFor(a)-pointsFor(b)).forEach(k => {
