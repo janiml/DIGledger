@@ -106,7 +106,7 @@
     return { start: s, end: e };
   }
 
-  function addDays(isoDay, n) { const [y, mo, d] = isoDay.split('-').map(Number); const t = new Date(Date.UTC(y, mo - 1, d + n)); return t.toISOString().slice(0, 10); }
+  function addDays(isoDay, n) { const [y, mo, d] = isoDay.split('-').map(Number); const t = new Date(Date.UTC(y, mo - 1, d + n)); return isNaN(t) ? isoDay : t.toISOString().slice(0, 10); }
 
   // The reading shift on a day that has hours (ignores off days and extra duties).
   function readingShift(assignments, overrides) {
@@ -124,7 +124,7 @@
   // Which day an exam counts toward. Work signed after midnight on an overnight shift counts
   // toward the day the shift started. signedTime is minutes after midnight, or null if unknown.
   function creditDay(signedDate, signedTime, days, overrides) {
-    if (!signedDate) return signedDate;
+    if (!signedDate || !/^\d{4}-\d{2}-\d{2}$/.test(signedDate)) return null;
     const prev = addDays(signedDate, -1);
     // No shift starts reading before 6 am, so anything signed between midnight and 6 am
     // is overnight work and counts toward the night before.

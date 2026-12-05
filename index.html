@@ -75,6 +75,21 @@ button{cursor:pointer}
 #camBtn{grid-column:1/-1}
 .shot{display:block;max-width:100%;max-height:38vh;margin:0 auto 12px;border-radius:10px;border:1px solid var(--line)}
 .shot-ok{color:var(--teal)}
+.live{position:fixed;inset:0;z-index:60;background:#000;display:flex;flex-direction:column;color:#fff}
+.live video{flex:1;min-height:0;width:100%;object-fit:contain;background:#000}
+.live .frame{position:absolute;left:6%;right:6%;top:9%;bottom:24%;border:3px solid rgba(255,255,255,.55);border-radius:14px;pointer-events:none;transition:border-color .15s}
+.live .frame.steady{border-color:#4fd1c5}
+.live .flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .25s}
+.live .flash.on{opacity:.85;transition:none}
+.live .msg{position:absolute;left:0;right:0;top:calc(12px + env(safe-area-inset-top,0px));text-align:center;font-weight:600;font-size:16px;text-shadow:0 1px 3px #000;padding:0 16px}
+.live .bar{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;padding:14px max(16px,env(safe-area-inset-right,0px)) calc(16px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));background:#000}
+.live .bar button{background:none;border:none;color:#fff;font-weight:600;font-size:15px}
+.live .shutter{width:68px;height:68px;border-radius:50%;border:4px solid #fff;background:rgba(255,255,255,.25)}
+.live .done{justify-self:end;background:#4fd1c5 !important;color:#06292b !important;border-radius:12px !important;padding:10px 14px !important}
+.live .done[disabled]{opacity:.35}
+.live .reg{position:absolute;left:0;right:0;margin:auto;width:max-content;bottom:calc(24% - 48px);background:rgba(0,0,0,.45);border:none;color:#fff;font-size:13px;padding:6px 12px;border-radius:14px}
+.live .meter{position:absolute;left:6%;right:6%;bottom:calc(24% - 14px);height:6px;border-radius:3px;background:rgba(255,255,255,.2);overflow:hidden}
+.live .meter i{display:block;height:100%;width:0;background:#4fd1c5;transition:width .2s}
 .btn{border:none;border-radius:12px;padding:14px 16px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px}
 .btn-primary{background:var(--teal);color:#fff}
 @media (prefers-color-scheme:dark){.btn-primary{color:#06292b}}
@@ -178,7 +193,7 @@ h2{font-family:var(--mono);font-size:11.5px;letter-spacing:.12em;text-transform:
     <input type="file" id="fileInput" accept="image/*" multiple hidden>
     <input type="file" id="camInput" accept="image/*" capture="environment" hidden>
   </div>
-  <p class="hint">Take one photo per page of Completed Jobs: stand back a step, use 2× zoom, hold the phone straight on, no flash. Photos taken here arrive full size; ones picked from your library come in smaller and read worse. Patient names are never saved.</p>
+  <p class="hint">Hold the phone over one page of Completed Jobs, straight on, and keep it still: the photo is taken on its own. Then go to the next page and hold still again. Photos taken here arrive full size; ones picked from your library come in smaller and read worse. Patient names are never saved.</p>
 
   <section>
     <h2><span>Exams this day</span><span id="exportDay" role="button" tabindex="0" style="cursor:pointer;color:var(--teal)">Export CSV</span></h2>
@@ -552,8 +567,8 @@ $('scanBtn').onclick = () => $('fileInput').click();
 // Sharpness: the strongest edges relative to the photo's own contrast, measured at a fixed size.
 // Sharp worklist photos score 50-100; the reader loses most rows below about 30.
 const SHARP_OK = 40;
-function sharpnessOf(img){
-  const W0 = img.naturalWidth, H0 = img.naturalHeight, sc = Math.min(1, 1200 / Math.max(W0, H0));
+function sharpnessOf(img, W0 = img.naturalWidth, H0 = img.naturalHeight){
+  const sc = Math.min(1, 1200 / Math.max(W0, H0));
   const w = Math.round(W0*sc), h = Math.round(H0*sc), n = w*h;
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, w, h);
@@ -575,7 +590,78 @@ function sharpnessOfFile(file){
 }
 let shots = [];
 const dropShots = () => { shots.forEach(s => URL.revokeObjectURL(s.url)); shots = []; };
-$('camBtn').onclick = () => { dropShots(); $('camInput').click(); };
+$('camBtn').onclick = () => { dropShots(); if(!liveCamera()) $('camInput').click(); };
+
+// ---------- live camera: hold the phone over the screen and it takes each page on its own ----------
+// Like a bank app's check deposit: when the picture is steady and sharp for a moment it snaps,
+// then waits for the screen to change (the next page) before taking another.
+function liveCamera(){
+  if(!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) || localStorage.getItem('dig-live-off') === '1') return false;
+  const ov = document.createElement('div'); ov.className = 'live';
+  ov.innerHTML = '<video playsinline muted autoplay></video><div class="frame"></div><div class="meter"><i></i></div><div class="flash"></div><div class="msg">Starting camera…</div><button class="reg">Use the regular camera</button>' +
+    '<div class="bar"><button class="x">Cancel</button><button class="shutter" aria-label="Take photo now"></button><button class="done" disabled>Read</button></div>';
+  document.body.append(ov); document.body.style.overflow = 'hidden';
+  const video = ov.querySelector('video'), msg = ov.querySelector('.msg'), frame = ov.querySelector('.frame'), meter = ov.querySelector('.meter i'), flash = ov.querySelector('.flash'), done = ov.querySelector('.done');
+  let stream = null, timer = null, closed = false, prev = null, still = 0, armed = true, busy = false;
+  const small = document.createElement('canvas'), sg = small.getContext('2d', { willReadFrequently: true });
+  const say = (t) => { msg.textContent = t; };
+  const count = () => { done.disabled = !shots.length; done.textContent = shots.length ? 'Read ' + shots.length + (shots.length === 1 ? ' page' : ' pages') : 'Read'; };
+  const close = () => { closed = true; clearInterval(timer); if(stream) stream.getTracks().forEach(t => t.stop()); ov.remove(); document.body.style.overflow = ''; };
+  const fallback = (why) => { close(); toast(why); $('camInput').click(); };
+  ov.querySelector('.x').onclick = () => { close(); dropShots(); };
+  // Some phones focus better with their own camera app: remember the choice.
+  ov.querySelector('.reg').onclick = () => { localStorage.setItem('dig-live-off', '1'); close(); toast('Using the regular camera from now on. Turn the live camera back on in Settings.'); if(shots.length) showShot(null); else $('camInput').click(); };
+  done.onclick = () => { if(!shots.length) return; const files = shots.map(x => x.file); close(); dropShots(); runScan(files); };
+  const snap = (score) => {
+    if(busy) return; busy = true;
+    const W = video.videoWidth, H = video.videoHeight, c = document.createElement('canvas'); c.width = W; c.height = H;
+    c.getContext('2d').drawImage(video, 0, 0, W, H);
+    flash.classList.add('on'); setTimeout(() => flash.classList.remove('on'), 60);
+    if(navigator.vibrate) navigator.vibrate(40);
+    c.toBlob((b) => {
+      busy = false; if(!b || closed) return;
+      const file = new File([b], 'page-' + (shots.length + 1) + '.jpg', { type: 'image/jpeg' });
+      shots.push({ file, url: URL.createObjectURL(b), score });
+      count(); armed = false; still = 0;
+      say('Got page ' + shots.length + '. Go to the next page, or tap Read.');
+    }, 'image/jpeg', 0.95);
+  };
+  ov.querySelector('.shutter').onclick = () => { if(video.videoWidth) snap(null); };
+  navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } }).then(async (st) => {
+    if(closed){ st.getTracks().forEach(t => t.stop()); return; }
+    stream = st; video.srcObject = st;
+    const track = st.getVideoTracks()[0];
+    try{ const caps = track.getCapabilities ? track.getCapabilities() : {}; const adv = {};
+      if(caps.focusMode && caps.focusMode.includes('continuous')) adv.focusMode = 'continuous';
+      if(caps.zoom && caps.zoom.max >= 2) adv.zoom = 2;
+      if(Object.keys(adv).length) await track.applyConstraints({ advanced: [adv] }); }catch(e){}
+    await video.play().catch(() => {});
+    await new Promise(r => { if(video.videoWidth) r(); else video.onloadedmetadata = r; });
+    // A small video stream reads worse than a real photo: use the regular camera instead.
+    if(Math.max(video.videoWidth, video.videoHeight) < 1900) return fallback('This phone gives the live camera only a small picture, so the regular camera is used instead.');
+    say('Hold the phone over one page. It takes the photo when steady.');
+    timer = setInterval(() => {
+      if(closed || busy || !video.videoWidth) return;
+      const W = video.videoWidth, H = video.videoHeight, sc = 160 / Math.max(W, H);
+      small.width = Math.round(W*sc); small.height = Math.round(H*sc);
+      sg.drawImage(video, 0, 0, small.width, small.height);
+      const d = sg.getImageData(0, 0, small.width, small.height).data, g = new Uint8Array(d.length / 4);
+      for(let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = (d[i] + d[i+1] + d[i+2]) / 3;
+      let motion = 99; if(prev && prev.length === g.length){ let sum = 0; for(let j = 0; j < g.length; j++) sum += Math.abs(g[j] - prev[j]); motion = sum / g.length; }
+      prev = g;
+      // After a photo, wait for the picture to change (next page, or the phone moved) before the next one.
+      if(!armed){ if(motion > 6) { armed = true; say('Hold steady on the next page…'); } meter.style.width = '0'; frame.classList.remove('steady'); return; }
+      const steady = motion < 2.5; frame.classList.toggle('steady', steady);
+      still = steady ? still + 1 : 0;
+      meter.style.width = Math.min(100, still / 3 * 100) + '%';
+      if(still < 3) { if(!steady && shots.length === 0) say('Hold the phone over one page. It takes the photo when steady.'); return; }
+      let score = null; try{ score = sharpnessOf(video, W, H); }catch(e){}
+      if(score != null && score < SHARP_OK){ still = 0; say('Not sharp yet: hold still, or move back a little.'); return; }
+      snap(score);
+    }, 250);
+  }).catch((err) => fallback(err && err.name === 'NotAllowedError' ? 'Camera access was turned down, so the regular camera opens instead. You can allow it in Settings.' : 'The live camera did not start, so the regular camera opens instead.'));
+  return true;
+}
 $('camInput').onchange = async (e) => {
   const file = (e.target.files || [])[0]; e.target.value = ''; if(!file) return;
   const { score, url } = await sharpnessOfFile(file);
@@ -693,9 +779,19 @@ function showReview(found, dates, photos){
 
   // Every row from every photo is shown. A row that repeats one already in this scan is
   // marked, not dropped, and can still be counted.
-  const seen = new Set(); const rows = []; const near = [];
+  const seen = new Set(); const rows = []; const near = []; const byAcc = new Map();
   const oneDigitOff = (a, b) => a.length === b.length && a !== b && [...a].filter((c, i) => c !== b[i]).length === 1;
-  for(const f of found){
+  const regionOf = (exam) => new Set((M.normalize(exam).match(REGION_WORDS) || []).map(w => w.replace(/^LT$/, 'LEFT').replace(/^RT$/, 'RIGHT').replace(/^ABD$/, 'ABDOMEN')));
+  const subset = (a, b) => [...a].every(w => b.has(w));
+  // Rows the reader got right decide first, so a garbled copy of the same row (name unreadable,
+  // "CR" for "CT") is the one marked as the repeat, wherever it sits in the photos.
+  // Likewise a copy whose date had to be repaired gives way to a copy whose date read cleanly.
+  const garbled = (f) => f.unreadable || !M.classify(f.exam).key;
+  const rank = (f) => garbled(f) ? 2 : f.dateRepaired ? 1 : 0;
+  const order = found.map((f, i) => i).sort((a, b) => rank(found[a]) - rank(found[b]) || a - b);
+  const repeatAt = new Map();
+  for(const i of order){
+    const f = found[i];
     const k = M.accessionKey(f.accession);
     const signed = signedOf(f);
     const id = examId(f.accession, f.exam, signed);
@@ -705,6 +801,58 @@ function showReview(found, dates, photos){
     const what = whatOf(f.exam);
     if(!repeat && signed && k) repeat = near.some(o => o.signed === signed && o.what === what && oneDigitOff(o.k, k));
     if(k && signed) near.push({ k, signed, what });
+    // Same accession, signed at the same time, and the exam name misread on one copy. Exams
+    // ordered together share an accession but are different body parts (lumbar and thoracic
+    // spine), so a copy whose body part words fit inside the other's is the same exam.
+    if(!repeat && k && f.accession){
+      const reg = regionOf(f.exam);
+      // Both read cleanly: only a misread modality ("CR" for "CT") makes them the same exam.
+      const mod = M.normalize(f.exam).split(' ')[0];
+      repeat = (byAcc.get(k) || []).some(o => (!o.signed || !signed || o.signed === signed) &&
+        (garbled(f) ? (!reg.size || subset(reg, o.reg)) : o.mod !== mod && o.reg.size && reg.size && (subset(reg, o.reg) || subset(o.reg, reg))));
+      if(!byAcc.has(k)) byAcc.set(k, []);
+      byAcc.get(k).push({ signed, reg, mod });
+    }
+    repeatAt.set(i, repeat);
+  }
+  // Accession numbers are handed out in order, so an exam's number says roughly when it was done.
+  // A row whose exam date looked misread (dateDoubt) is settled by the rows around its number:
+  // if only the repaired date fits between them it was a misread; if only the date as read
+  // fits, it really was read late. Only when both fit (or neither) is the reader asked.
+  {
+    const accNum = (a) => { const m = String(a || '').match(/(\d{6,})/); return m ? Number(m[1]) : null; };
+    const daysBetween = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
+    const refs = found.filter(f => !f.dateDoubt && !(f.ageDays >= M.LATE_DAYS) && !f.noAcc && f.examDate && /^\d{4}-/.test(f.examDate) && accNum(f.accession) != null)
+      .map(f => ({ n: accNum(f.accession), d: f.examDate })).sort((a, b) => a.n - b.n);
+    const shift = (d, n) => S.addDays ? S.addDays(d, n) : d;
+    for(const f of found){
+      if(refs.length < 5 || !(f.dateDoubt || f.ageDays >= M.LATE_DAYS)) continue;
+      const n = accNum(f.accession); if(n == null) continue;
+      // The two nearest numbers on each side (one may be misread itself): the earliest date
+      // below and the latest date above bound when this exam was done.
+      const below = refs.filter(r => r.n <= n).slice(-2), above = refs.filter(r => r.n > n).slice(0, 2);
+      // Scheduled outpatient exams are done days after their number is given, so only numbers
+      // close on both sides (exams ordered and done the same day) say anything.
+      if(!below.length || !above.length || n - below[below.length-1].n > 1500 || above[0].n - n > 1500) continue;
+      const lo = below.length ? below.map(r => r.d).sort()[0] : null, hi = above.length ? above.map(r => r.d).sort().pop() : null;
+      const fits = (d) => (!lo || d >= shift(lo, -1)) && (!hi || d <= shift(hi, 1));
+      if(f.dateDoubt){
+        const fixedOk = fits(f.examDate), readOk = fits(f.dateDoubt.readDate);
+        if(fixedOk && !readOk){ f.dateDoubt = null; continue; }
+        if(readOk && !fixedOk){ f.examDate = f.dateDoubt.readDate; f.ageDays = f.dateDoubt.readAge; f.dateDoubt = null; continue; }
+      }
+      // A late-looking date whose number sits right among exams done the day it was signed, on
+      // both sides: the date was misread ("11/23" for 12/3), not read late.
+      if(f.ageDays >= M.LATE_DAYS && !fits(f.examDate) && f.signedDate && daysBetween(shift(lo, -1), f.signedDate) < M.LATE_DAYS && hi <= f.signedDate){
+        f.examDate = lo < f.signedDate ? lo : f.signedDate; f.ageDays = daysBetween(f.examDate, f.signedDate); f.dateDoubt = null;
+      }
+    }
+  }
+  for(const [fi, f] of found.entries()){
+    const k = M.accessionKey(f.accession);
+    const signed = signedOf(f);
+    const id = examId(f.accession, f.exam, signed);
+    const repeat = repeatAt.get(fi);
     const norm = M.normalize(f.exam);
     let c = M.classify(f.exam);
     let points = null, key = c.key || null;
@@ -712,11 +860,16 @@ function showReview(found, dates, photos){
     // so adding an exam to the chart later replaces any older hand pick.
     if(c.key) points = pointsFor(c.key);
     else if(state.learned[norm] != null){ points = state.learned[norm]; key = 'learned'; c = { key }; }
+    // Name garbled, taken from the rows around it (the list is sorted by exam name).
+    let gChoice = null;
+    if(f.guessed && f.guessKeys && f.guessKeys.length === 1){ key = f.guessKeys[0]; points = pointsFor(key); c = { key }; }
+    else if(f.guessed && f.guessKeys){ gChoice = f.guessKeys; points = null; key = f.guessKeys[0]; c = { key }; }
     // Name partly cut off in the photo: the rest of it could change the points, so ask.
     if(f.partial){ points = null; key = null; c = { ask: 'Name cut off in the photo (' + (M.classify(f.exam).key ? pointsFor(M.classify(f.exam).key) + ' pts if this is the full name' : 'check it') + '). Check it on the screen.' }; }
     // Blue box: a breast ultrasound linked with its diagnostic mammogram.
     // choice: options the reader must pick between when the list can't tell.
     let choice = null, choiceMsg = '', noLate = false;
+    if(gChoice){ choice = gChoice; choiceMsg = 'Name hard to read. The rows around it are these: which is it?'; }
     if(f.linked && !M.linkedKey(f.exam)) f.linked = false;
     if(f.linked){
       const lk = M.linkedKey(f.exam);
@@ -742,7 +895,7 @@ function showReview(found, dates, photos){
     let lateAsk = null;
     if(!noLate && doubt && (doubt.readAge >= M.LATE_DAYS) !== late){ lateAsk = { msg: doubtTxt + 'Was it read late?', readAge: doubt.readAge, fixedAge: f.ageDays }; late = null; }
     const day = S.creditDay(f.signedDate, f.signedTime, state.schedule && state.schedule.name ? state.schedule.days : null, state.targets);
-    rows.push({ signed, id, repeat, force: false, photo: f.photo, linked: !!f.linked, choice, choiceMsg, day, signedDate: f.signedDate, exam: f.exam, accession: f.accession, akey: k, key, points, ask: c.ask || null, norm, remember: !(f.unreadable || f.partial), late, lateAsk, ageDays: f.ageDays });
+    rows.push({ signed, id, repeat, force: false, photo: f.photo, linked: !!f.linked, choice, choiceMsg, day, signedDate: f.signedDate, exam: f.exam, accession: f.accession, akey: k, key, points, ask: c.ask || null, norm, remember: !(f.unreadable || f.partial || f.guessed), guessed: !!f.guessed, late, lateAsk, ageDays: f.ageDays });
   }
 
   let workDate = current;
@@ -823,7 +976,7 @@ function showReview(found, dates, photos){
       const t = document.createElement('div'); t.className = 't';
       const ex = document.createElement('div'); ex.className = 'ex'; ex.textContent = r.exam;
       const meta = document.createElement('div'); meta.className = 'meta';
-      meta.textContent = (isDup ? (r.repeat ? 'Same exam appears earlier in these photos · ' : r.maybeDup ? 'Probably already logged (nothing on this row to check) · ' : 'Already logged ' + (['Today','Yesterday'].includes(prettyDay(have.get(r.id))) ? prettyDay(have.get(r.id)).toLowerCase() : 'on ' + prettyDay(have.get(r.id))) + ' · ') : (r.key && r.key!=='learned' ? labelFor(r.key)+' · ' : r.key==='learned' ? 'Your earlier choice · ' : '')) + (r.accession || (r.signed ? 'signed ' + clockText(Number(r.signed.split(' ')[1])) : 'no accession read')) + (r.late && !isDup ? ' · read ' + r.ageDays + ' days later +' + M.LATE_BONUS : '');
+      meta.textContent = (isDup ? (r.repeat ? 'Same exam appears earlier in these photos · ' : r.maybeDup ? 'Probably already logged (nothing on this row to check) · ' : 'Already logged ' + (['Today','Yesterday'].includes(prettyDay(have.get(r.id))) ? prettyDay(have.get(r.id)).toLowerCase() : 'on ' + prettyDay(have.get(r.id))) + ' · ') : (r.key && r.key!=='learned' ? labelFor(r.key)+' · ' : r.key==='learned' ? 'Your earlier choice · ' : '')) + (r.accession || (r.signed ? 'signed ' + clockText(Number(r.signed.split(' ')[1])) : 'no accession read')) + (r.late && !isDup ? ' · read ' + r.ageDays + ' days later +' + M.LATE_BONUS : '') + (r.guessed && !isDup ? ' · name hard to read, taken from the rows around it' : '');
       t.append(ex, meta);
       if(r.ask && !isDup){ const why = document.createElement('div'); why.className = 'why'; why.textContent = r.ask; t.append(why); }
       if(r.choice && !isDup){ const why = document.createElement('div'); why.className = 'why'; why.textContent = r.choiceMsg; t.append(why); }
@@ -1027,6 +1180,12 @@ $('settingsBtn').onclick = () => {
   const sheet = openSheet();
   sheet.innerHTML = '<h3>Schedule and targets</h3><div class="sub">The group schedule loads with the app. Pick your name to see each day\'s target and your bonus: $' + S.BONUS_PER_POINT + ' a point over target; $' + S.OFF_RATE + ' a point on days off. On a shift, the first ' + S.UNLOCK_OVER + ' over pay $' + S.BONUS_PER_POINT + '; past that, work signed outside your shift\'s hours pays $' + S.OFF_RATE + ', up to the cap of ' + S.CAP_WEEKDAY + ' over on weekdays and ' + S.CAP_WEEKEND + ' on weekends and holidays. You can also load a schedule CSV yourself.</div><div class="sched-status" id="schedStatus"></div><label class="field" id="schedWhoField" hidden><span>Your name on the schedule</span><select id="schedWho"></select></label><div class="list ptable" id="tg"></div><div class="links"><button id="schedLoad">Load schedule CSV</button><button id="schedClear" hidden>Remove schedule</button><input type="file" id="schedFile" accept=".csv,text/csv,text/comma-separated-values,text/plain" hidden></div><h3>Point values</h3><div class="sub">Changes apply to exams you add from now on.</div><div class="list ptable" id="pt"></div><div class="links"><button id="resetPts">Reset to chart</button><button id="forget">Forget picks for unlisted exams</button></div><h3>Backup</h3><div class="sub">Your log lives on this phone only. Save a backup file now and then.</div><div class="links"><button id="backup">Save backup</button><button id="restore">Restore from backup</button><input type="file" id="restoreFile" accept="application/json,.json" hidden></div><div class="sheet-actions" style="grid-template-columns:1fr"><button class="btn btn-primary" id="done">Done</button></div>';
   setupSchedule(sheet);
+  // Camera choice: live (takes each page on its own) or the phone's regular camera.
+  { const lab = document.createElement('label'); lab.className = 'item';
+    const t = document.createElement('span'); t.className = 'ex'; t.textContent = 'Live camera: takes each page on its own when steady';
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = localStorage.getItem('dig-live-off') !== '1';
+    cb.onchange = () => { if(cb.checked) localStorage.removeItem('dig-live-off'); else localStorage.setItem('dig-live-off', '1'); };
+    lab.append(t, cb); const h = sheet.querySelector('h3'); h.parentNode.insertBefore(lab, h); }
   const pt = sheet.querySelector('#pt');
   Object.keys(M.DEFAULT_POINTS).sort((a,b)=>pointsFor(a)-pointsFor(b)).forEach(k => {
     const el = document.createElement('label'); el.className = 'item';
