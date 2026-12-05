@@ -431,7 +431,8 @@
     const hdr = lines.findIndex(l => /\bEXAM\b/i.test(l) && /ACCESS|STATUS|JOB/i.test(l));
     const firstExam = hdr >= 0 ? hdr + 1 : (firstRow >= 0 ? Math.max(0, firstRow - 1) : 0);
     if (firstRow < 0 && hdr >= 0) firstRow = hdr + 1;
-    const headDates = stampsIn(lines.slice(0, firstRow < 0 ? lines.length : firstRow).join('\n')).map(s => s.d);
+    // A blurry filter date ('?') says nothing about the day.
+    const headDates = stampsIn(lines.slice(0, firstRow < 0 ? lines.length : firstRow).join('\n')).map(s => s.d).filter(d => d !== '?');
     const listDate = headDates.length && headDates.every(d => d === headDates[0]) ? headDates[0] : null;
     const dateCounts = {};
     for (let i = 0; i < lines.length; i++) {
@@ -569,9 +570,11 @@
           for (let k = 0; k <= ds.length; k++) for (let n = 0; n <= 9; n++) alts.add(ds.slice(0, k) + n + ds.slice(k));
           if (ds.length === 2) { alts.add(ds[0]); alts.add(ds[1]); }
           let bestAge = 7;
-          for (const a of alts) {
+          // The month can be misread too ("11/23" for 12/3): try the signing month as well.
+          const months = [...new Set([mo, Number(r.signedDate.slice(5, 7))])];
+          for (const mm of months) for (const a of alts) {
             const dd = Number(a); if (!(dd >= 1 && dd <= 31)) continue;
-            const c = y + '-' + String(mo).padStart(2, '0') + '-' + String(dd).padStart(2, '0');
+            const c = r.signedDate.slice(0, 4) + '-' + String(mm).padStart(2, '0') + '-' + String(dd).padStart(2, '0');
             if (!validIso(c) || c > r.signedDate) continue;
             const age = daysBetween(c, r.signedDate);
             if (age < bestAge) { bestAge = age; fixed = c; }
@@ -583,12 +586,41 @@
           // row (dateDoubt) and use the repaired one only as the starting guess.
           const readAge = daysBetween(r.examDate, r.signedDate);
           if (fixed && readAge <= 31) r.dateDoubt = { readDate: r.examDate, readAge };
-          if (fixed) r.examDate = fixed;
+          if (fixed) { r.examDate = fixed; r.dateRepaired = true; }
           else if (readAge > 31) r.examDate = r.signedDate;
         }
         r.ageDays = r.examDate && r.signedDate ? daysBetween(r.examDate, r.signedDate) : null;
       });
     }
+    // The worklist is sorted by exam name, so a row whose name came out garbled (the patient's
+    // name ran into it, "MARY HMR BRAIN") sits between rows of the same kind. When the words that
+    // survived name the same body part as the rows around it, take the exam from them. If the
+    // rows above and below score differently ("MR BRAIN W WO" / "MR BRAIN WO"), the reader picks.
+    rows.forEach((r, i) => {
+      if (!r.unreadable || r.noAcc) return;
+      const near = [];
+      for (let j = i - 1; j >= 0; j--) if (!rows[j].unreadable) { near.push(rows[j]); break; }
+      for (let j = i + 1; j < rows.length; j++) if (!rows[j].unreadable) { near.push(rows[j]); break; }
+      const words = r.exam.replace(/^UNREADABLE\s*/, '').split(/\s+/).filter(Boolean);
+      const BODY = /^(HEAD|BRAIN|NECK|CHEST|ABDOMEN|PELVIS|SPINE|CERVICAL|THORACIC|LUMBAR|KNEE|HIP|FOOT|ANKLE|HAND|WRIST|SHOULDER|ELBOW|FOREARM|HUMERUS|FEMUR|RIBS|KUB|LIVER|BREAST|THYROID|CAROTID|VENOUS|DOPPLER|DUPLEX|VENOGRAPHY|ANGIO|SINUS|FACE|ORBITS|SENTINEL|NODE|PELVIC|RENAL|AORTA|SCROTUM)$/;
+      const fits = near.filter(n => { const nw = new Set(n.exam.split(/[\s\/+]+/)); return words.some(w => BODY.test(w) && nw.has(w)); });
+      if (!fits.length) return;
+      const mods = new Set(fits.map(n => n.exam.split(' ')[0]));
+      if (mods.size !== 1) return;
+      const keys = [...new Set(fits.map(n => classify(n.exam).key).filter(Boolean))];
+      if (!keys.length) return;
+      r.unreadable = false; r.guessed = true;
+      // Same exam above and below: it's that one too.
+      if (fits.length === 2 && fits[0].exam === fits[1].exam) { r.exam = fits[0].exam; r.guessKeys = keys; return; }
+      const from = words.findIndex(w => BODY.test(w)), kept = words.slice(from).filter(w => /^[A-Z]{2,}$/.test(w));
+      r.exam = [...mods][0] + ' ' + kept.join(' ');
+      // The words that survived say what it is ("ANGIO HEAD NECK", "VENOGRAPHY HEAD"), or match a
+      // neighbour: use them. A lone body word ("BRAIN") can't tell with from without contrast, so
+      // the reader picks between it and the rows around it.
+      const own = classify(r.exam).key;
+      if (own && (kept.length >= 2 || keys.length === 1 && keys[0] === own)) r.guessKeys = [own];
+      else r.guessKeys = [...new Set([own, ...keys].filter(Boolean))];
+    });
     const full = {}; let main = null, mainN = 0;
     rows.forEach(r => { if (!r.oneDate && r.examDate && r.signedDate && r.examDate !== r.signedDate || (!r.oneDate && r.signedTime != null)) full[r.signedDate] = (full[r.signedDate] || 0) + 1; });
     for (const d in full) if (full[d] > mainN) { mainN = full[d]; main = d; }
