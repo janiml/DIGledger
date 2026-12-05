@@ -446,6 +446,11 @@ function renderGoal(){
 const localDay = (ms) => { const a = new Date(ms); return a.getFullYear() + '-' + String(a.getMonth()+1).padStart(2,'0') + '-' + String(a.getDate()).padStart(2,'0'); };
 const toLocalInput = (ms) => { const a = new Date(ms - new Date(ms).getTimezoneOffset() * 60000); return a.toISOString().slice(0, 16); };
 $('sosBtn').onclick = () => {
+  // A half-finished update (new page, older helper file) would make this fail silently.
+  if(typeof S.sosHours !== 'function'){ toast('The app is still updating. Close it completely and open it again.'); return; }
+  try{ openSos(); }catch(e){ toast('SOS could not open: ' + (e && e.message || e)); }
+};
+function openSos(){
   const on = sosActive(), now = Date.now(), nowMin = new Date().getHours() * 60 + new Date().getMinutes();
   // The SOS counts toward the day the work is credited to (after midnight: the night before).
   const d = nowMin < 6 * 60 ? S.addDays(localDay(now), -1) : localDay(now);
@@ -482,7 +487,7 @@ $('sosBtn').onclick = () => {
     save(); closeSheet(); render();
   };
   sheet.querySelector('#sosCancel').onclick = closeSheet;
-};
+}
 
 // Hardware isn't visible on the worklist, so ask after spine CTs are added.
 function askHardware(day, n, pts){

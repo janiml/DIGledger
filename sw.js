@@ -1,6 +1,6 @@
 // DIG Ledger offline support.
 // App files are cached on install; the text-reading engine and fonts are cached the first time they load.
-const VERSION = 'dig-ledger-v47';
+const VERSION = 'dig-ledger-v48';
 const APP_FILES = [
   './',
   './index.html',
@@ -39,7 +39,10 @@ self.addEventListener('fetch', (event) => {
   if (url.origin === self.location.origin) {
     const fromCache = () => caches.match(req).then((hit) => hit || caches.match('./index.html'));
     event.respondWith(
-      fetch(req)
+      // no-cache: always check with the server (cheap when unchanged), so the page and its
+      // helper files never come from different versions out of the browser's 10-minute cache.
+      // (A page navigation's own request can't be re-sent with options, and keeps its redirect handling.)
+      (req.mode === 'navigate' ? fetch(req) : fetch(req, { cache: 'no-cache' }))
         .then((res) => {
           // A redirect is the sign-in page (session expired): show it, but don't save it.
           if (res.redirected || res.type === 'opaqueredirect') return res;
