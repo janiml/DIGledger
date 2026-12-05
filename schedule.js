@@ -7,6 +7,10 @@
   // Off days: every point earns OFF_RATE.
   const BONUS_PER_POINT = 7;
   const OFF_RATE = 10;
+  // SOS (the on-call is drowning): after 8 pm on weekdays, and all day on weekends and holidays.
+  // On a worked day, SOS points pay OFF_RATE once the day is SOS_UNLOCK points over target, and
+  // they're paid on top of the cap. On a day off every point already pays OFF_RATE.
+  const SOS_UNLOCK = 100, SOS_EVENING = 20 * 60;
 
   // Minimal CSV reader that handles quoted fields.
   function parseCsv(text) {
@@ -154,17 +158,42 @@
 
   // The day's pay. items: [{ pts, signed: 'YYYY-MM-DD minutes' | null }]; day: the day they count
   // toward (overnight work after midnight belongs to the night before). target null = off day.
-  // cap: most bonus points paid on a shift day.
-  // Shift days: every point over target pays BONUS_PER_POINT, up to the cap.
+  // cap: most regular bonus points paid on a shift day.
+  // Shift days: every point over target pays BONUS_PER_POINT, up to the cap. Items marked sos
+  // (signed during an SOS, in SOS hours) pay OFF_RATE for the part read after the day passed
+  // target + SOS_UNLOCK, counted in signing order, on top of the cap.
   // Off days: every point pays OFF_RATE (no cap in the app; the group checks the day's limit).
   function dayPay(items, target, shift, day, cap) {
-    const total = (items || []).reduce((s, it) => s + (it.pts || 0), 0);
-    if (target == null) return { off: true, total, over: 0, paid: total, past: 0, rate: OFF_RATE, dollars: total * OFF_RATE };
-    const over = Math.max(0, total - target), paid = cap == null ? over : Math.min(over, cap);
-    return { off: false, total, over, paid, past: over - paid, cap, rate: BONUS_PER_POINT, dollars: paid * BONUS_PER_POINT };
+    items = items || [];
+    const total = items.reduce((s, it) => s + (it.pts || 0), 0);
+    const sosAll = items.reduce((s, it) => s + (it.sos ? it.pts || 0 : 0), 0);
+    if (target == null) return { off: true, total, over: 0, paid: total, past: 0, sos: sosAll, rate: OFF_RATE, dollars: total * OFF_RATE };
+    const at = (it) => {
+      if (!it.signed) return -1;
+      const [d, m] = it.signed.split(' '); if (m == null || m === '') return -1;
+      const [y1, m1, d1] = day.split('-').map(Number), [y2, m2, d2] = d.split('-').map(Number);
+      return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000) * 1440 + Number(m);
+    };
+    const unlock = target + SOS_UNLOCK;
+    let cum = 0, sos = 0;
+    items.map((it, i) => ({ it, t: at(it), i })).sort((a, b) => a.t - b.t || a.i - b.i).forEach(({ it }) => {
+      const p = it.pts || 0;
+      if (it.sos) sos += Math.max(0, cum + p - Math.max(cum, unlock));
+      cum += p;
+    });
+    const over = Math.max(0, total - sos - target), paid = cap == null ? over : Math.min(over, cap);
+    return { off: false, total, over, paid, past: over - paid, cap, sos, sosWaiting: sosAll - sos, toSos: Math.max(0, unlock - total), rate: BONUS_PER_POINT,
+      dollars: paid * BONUS_PER_POINT + sos * OFF_RATE };
   }
 
-  const api = { dayPay, capFor, CAP_WEEKDAY, CAP_WEEKEND, OFF_RATE, HIDDEN_NAMES, isListed, shiftHours, readingShift, creditDay, addDays, parseCsv, parseSchedule, defaultTarget, dayTarget, bonus, BONUS_PER_POINT };
+  // Is this minute (minutes after midnight of `day`, past 1440 for after midnight) in SOS hours?
+  function sosHours(day, minutes, holiday) {
+    const [y, m, d] = day.split('-').map(Number), dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    if (dow === 0 || dow === 6 || holiday) return true;
+    return minutes != null && minutes >= SOS_EVENING;
+  }
+
+  const api = { dayPay, sosHours, SOS_UNLOCK, capFor, CAP_WEEKDAY, CAP_WEEKEND, OFF_RATE, HIDDEN_NAMES, isListed, shiftHours, readingShift, creditDay, addDays, parseCsv, parseSchedule, defaultTarget, dayTarget, bonus, BONUS_PER_POINT };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DIGSchedule = api;
 })(typeof window !== 'undefined' ? window : globalThis);

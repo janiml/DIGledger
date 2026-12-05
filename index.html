@@ -72,7 +72,8 @@ button{cursor:pointer}
 
 .wrap{padding:18px max(16px,env(safe-area-inset-right,0px)) calc(40px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));display:flex;flex-direction:column;gap:18px}
 .actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-#camBtn{grid-column:1/-1}
+#camBtn,#sosBtn{grid-column:1/-1}
+#sosBtn.on{background:#c0392b;color:#fff;border-color:#c0392b}
 .shot{display:block;max-width:100%;max-height:38vh;margin:0 auto 12px;border-radius:10px;border:1px solid var(--line)}
 .shot-ok{color:var(--teal)}
 .live{position:fixed;inset:0;z-index:60;background:#000;display:flex;flex-direction:column;color:#fff}
@@ -190,6 +191,7 @@ h2{font-family:var(--mono);font-size:11.5px;letter-spacing:.12em;text-transform:
     </button>
     <button class="btn btn-quiet" id="liveBtn">Live camera</button>
     <button class="btn btn-quiet" id="manualBtn">By hand</button>
+    <button class="btn btn-quiet" id="sosBtn">SOS: help the on-call</button>
     <input type="file" id="camInput" accept="image/*" capture="environment" hidden>
   </div>
   <p class="hint">Take one photo per page of Completed Jobs: stand back a step, hold the phone straight on, tap the text to focus, no flash. Or try the live camera: hold still over a page and it takes the photo on its own. Patient names are never saved.</p>
@@ -259,10 +261,29 @@ const shiftLabel = (d) => { const s = state.schedule && S.readingShift(shiftsOn(
 const money = (n) => '$' + n.toLocaleString();
 // The day's pay, or null when there's no schedule, no name picked, or the day isn't on it.
 // Off days pay every point at the higher rate; shift days split by signed time (see S.dayPay).
+// ---------- SOS: the on-call is drowning ----------
+// The reader taps SOS when asked to help and taps it again when done. Exams signed inside an SOS
+// (and in SOS hours: after 8 pm on weekdays, all day on weekends and holidays) get the SOS rate.
+// Sessions are kept as [{ s: start ms, e: end ms or null while on }].
+const sosList = () => state.sos || (state.sos = []);
+const sosActive = () => sosList().find(x => !x.e) || null;
+const holidayOn = (d) => { const all = state.schedule && state.schedule.all; if(!all) return false;
+  for(const n in all){ const a = all[n][d]; if(a && a.some(x => /^\s*HOL\b/i.test(String(x)))) return true; } return false; };
+const signedMs = (signed) => { const [dd, m] = String(signed).split(' '); const [y, mo, da] = dd.split('-').map(Number); return new Date(y, mo - 1, da).getTime() + Number(m) * 60000; };
+const minutesOn = (d, signed) => { const [dd, m] = signed.split(' '); return Math.round((Date.parse(dd) - Date.parse(d)) / 86400000) * 1440 + Number(m); };
+const isSos = (d, signed) => {
+  if(!signed || signed.split(' ')[1] == null || signed.split(' ')[1] === '') return false;
+  const t = signedMs(signed);
+  if(!sosList().some(x => t >= x.s - 60000 && t <= (x.e || Date.now()) + 60000)) return false;
+  return S.sosHours(d, minutesOn(d, signed), holidayOn(d));
+};
+const sosTimes = (d) => sosList().filter(x => { const a = new Date(x.s); const k = a.getFullYear() + '-' + String(a.getMonth()+1).padStart(2,'0') + '-' + String(a.getDate()).padStart(2,'0');
+  return k === d || k === S.addDays(d, 1) && a.getHours() < 6; });
+const clockOf = (ms) => clockText(new Date(ms).getHours() * 60 + new Date(ms).getMinutes());
 const dayMoney = (d) => {
   const sc = state.schedule; if(!sc || !sc.name || !(sc.span && sc.span[d])) return null;
   const tg = targetOn(d);
-  const items = dayRows(d).map(r => ({ pts: entryPts(r), signed: r.signed || null }));
+  const items = dayRows(d).map(r => ({ pts: entryPts(r), signed: r.signed || null, sos: isSos(d, r.signed) }));
   if(hardwareOn(d)) items.push({ pts: hardwareOn(d) * M.HARDWARE_BONUS, signed: null });
   return S.dayPay(items, tg ? tg.target : null, tg ? S.readingShift(shiftsOn(d), state.targets) : null, d, tg ? S.capFor(d, shiftsOn(d)) : null);
 };
@@ -373,7 +394,13 @@ function pointSelect(value, allowAsk){
   return s;
 }
 
+function renderSos(){
+  const b = $('sosBtn'), on = sosActive();
+  b.classList.toggle('on', !!on);
+  b.textContent = on ? 'SOS on since ' + clockOf(on.s) + ' · tap to end' : 'SOS: help the on-call';
+}
 function renderGoal(){
+  renderSos();
   const g = $('dayGoal'); g.textContent = ''; g.className = 'goal';
   if(!state.schedule){ g.hidden = true; return; }
   g.hidden = false;
@@ -406,13 +433,56 @@ function renderGoal(){
     g.classList.add('hit'); const dollars = pay ? pay.dollars : b.dollars;
     s1.textContent = b.over ? '+' + b.over + ' over · ' + money(dollars) : 'Target reached';
     // Every point over target pays the shift rate, up to the cap.
-    if(pay && pay.past) s2.textContent = 'Cap reached · ' + pay.past + ' pts not paid';
+    if(pay && pay.sos) s2.textContent = 'SOS ' + pay.sos + ' pts at ' + money(S.OFF_RATE) + (pay.past ? ' · cap reached' : '');
+    else if(pay && sosActive() && pay.toSos) s2.textContent = 'SOS: ' + pay.toSos + ' more to unlock ' + money(S.OFF_RATE);
+    else if(pay && pay.past) s2.textContent = 'Cap reached · ' + pay.past + ' pts not paid';
     else if(pay && pay.cap != null) s2.textContent = money(S.BONUS_PER_POINT) + '/pt · ' + (pay.cap - pay.over) + ' to cap';
     else s2.textContent = money(S.BONUS_PER_POINT) + ' per point';
   }
-  else { s1.textContent = (tg.target - pts) + ' to go'; s2.textContent = money(0) + ' bonus so far'; }
+  else { s1.textContent = (tg.target - pts) + ' to go'; s2.textContent = sosActive() ? 'SOS: ' + (tg.target + S.SOS_UNLOCK - pts) + ' more to unlock ' + money(S.OFF_RATE) : money(0) + ' bonus so far'; }
   st.append(s1, s2); g.append(bar, st);
 }
+
+const localDay = (ms) => { const a = new Date(ms); return a.getFullYear() + '-' + String(a.getMonth()+1).padStart(2,'0') + '-' + String(a.getDate()).padStart(2,'0'); };
+const toLocalInput = (ms) => { const a = new Date(ms - new Date(ms).getTimezoneOffset() * 60000); return a.toISOString().slice(0, 16); };
+$('sosBtn').onclick = () => {
+  const on = sosActive(), now = Date.now(), nowMin = new Date().getHours() * 60 + new Date().getMinutes();
+  // The SOS counts toward the day the work is credited to (after midnight: the night before).
+  const d = nowMin < 6 * 60 ? S.addDays(localDay(now), -1) : localDay(now);
+  const tg = targetOn(d), pts = dayTotal(d), pay = dayMoney(d);
+  const inHours = S.sosHours(d, nowMin < 6 * 60 ? nowMin + 1440 : nowMin, holidayOn(d));
+  let status;
+  if(!state.schedule || !state.schedule.name) status = 'Pick your name in Settings so the app knows whether you\'re working or off today.';
+  else if(!tg) status = 'You\'re off today: every point pays ' + money(S.OFF_RATE) + '. SOS work is marked for Lisa too.';
+  else if(pts >= tg.target + S.SOS_UNLOCK) status = 'You\'re ' + (pts - tg.target) + ' over target: SOS points pay ' + money(S.OFF_RATE) + ', on top of the cap.';
+  else status = (tg.target + S.SOS_UNLOCK - pts) + ' more points until SOS pays ' + money(S.OFF_RATE) + ' (it starts at ' + S.SOS_UNLOCK + ' over your target of ' + tg.target + '). Until then SOS work pays like your shift.';
+  const hoursTxt = inHours ? '' : ' SOS pay only counts from 8 PM on weekdays (all day on weekends and holidays); exams signed before then pay the usual rate.';
+  const sheet = openSheet();
+  sheet.innerHTML = '<h3>' + (on ? 'SOS on since ' + clockOf(on.s) : 'SOS: help the on-call') + '</h3><div class="sub" id="sosStatus"></div>' +
+    (pay && pay.sos ? '<div class="shot-ok" style="font-size:14px">' + pay.sos + ' SOS pts at ' + money(S.OFF_RATE) + ' so far today</div>' : '') +
+    '<div class="list" id="sosList"></div>' +
+    '<details><summary style="cursor:pointer;color:var(--teal);font-weight:600">Add an SOS you forgot to start</summary><div style="display:grid;gap:8px;margin-top:10px"><label class="field"><span>Started</span><input type="datetime-local" id="sosFrom"></label><label class="field"><span>Ended</span><input type="datetime-local" id="sosTo"></label><button class="btn btn-quiet" id="sosAdd">Add this SOS</button></div></details>' +
+    '<div class="sheet-actions"><button class="btn btn-quiet" id="sosCancel">Close</button><button class="btn btn-primary" id="sosGo">' + (on ? 'End SOS now' : 'Start SOS now') + '</button></div>';
+  sheet.querySelector('#sosStatus').textContent = status + hoursTxt;
+  const list = sheet.querySelector('#sosList');
+  sosTimes(d).forEach(x => { const el = document.createElement('div'); el.className = 'item';
+    const t = document.createElement('span'); t.className = 'ex'; t.textContent = 'SOS ' + clockOf(x.s) + ' – ' + (x.e ? clockOf(x.e) : 'now');
+    const del = document.createElement('button'); del.textContent = 'Remove'; del.style.cssText = 'background:none;border:none;color:var(--muted)';
+    del.onclick = () => { state.sos = sosList().filter(y => y !== x); save(); closeSheet(); render(); };
+    el.append(t, del); list.append(el); });
+  sheet.querySelector('#sosFrom').value = toLocalInput(now - 2 * 3600000); sheet.querySelector('#sosTo').value = toLocalInput(now);
+  sheet.querySelector('#sosAdd').onclick = () => {
+    const a = Date.parse(sheet.querySelector('#sosFrom').value), b = Date.parse(sheet.querySelector('#sosTo').value);
+    if(!(a < b)) return toast('The end has to be after the start.');
+    sosList().push({ s: a, e: b }); save(); closeSheet(); render(); toast('SOS ' + clockOf(a) + ' – ' + clockOf(b) + ' added');
+  };
+  sheet.querySelector('#sosGo').onclick = () => {
+    if(on){ on.e = Date.now(); toast('SOS ended at ' + clockOf(on.e)); }
+    else { sosList().push({ s: Date.now(), e: null }); toast('SOS started. Exams you sign from now count as SOS work.'); }
+    save(); closeSheet(); render();
+  };
+  sheet.querySelector('#sosCancel').onclick = closeSheet;
+};
 
 // Hardware isn't visible on the worklist, so ask after spine CTs are added.
 function askHardware(day, n, pts){
@@ -1115,9 +1185,11 @@ function checkerReport(d){
   lines.push('Exams: ' + dayRows(d).length + ' · points: ' + total + (tg ? ' (' + (total - tg.target >= 0 ? '+' : '') + (total - tg.target) + ' vs target)' : ''));
   if(money){
     if(money.off) lines.push('Day off: ' + money.total + ' pts at $' + S.OFF_RATE + ' = $' + money.dollars);
-    else lines.push('Bonus: ' + money.paid + ' pts over target at $' + S.BONUS_PER_POINT + ' = $' + money.dollars + (money.past ? ' · ' + money.past + ' pts over the cap of ' + money.cap + ', not paid' : ''));
+    else lines.push('Bonus: ' + money.paid + ' pts over target at $' + S.BONUS_PER_POINT + (money.sos ? ' + ' + money.sos + ' SOS pts at $' + S.OFF_RATE : '') + ' = $' + money.dollars + (money.past ? ' · ' + money.past + ' pts over the cap of ' + money.cap + ', not paid' : ''));
   }
   const late = dayRows(d).filter(r => r.late).length;
+  const sosT = sosTimes(d).map(x => clockOf(x.s) + '–' + (x.e ? clockOf(x.e) : 'now')).join(', ');
+  if(sosT) lines.push('SOS help: ' + sosT + (money && money.sos ? ' · ' + money.sos + ' pts at $' + S.OFF_RATE + (money.off ? '' : ' (past ' + S.SOS_UNLOCK + ' over target, on top of the cap)') : money && !money.off ? ' · no SOS points past ' + S.SOS_UNLOCK + ' over target' : ''));
   if(late) lines.push('Late reads (+' + M.LATE_BONUS + ' each): ' + late);
   if(hardwareOn(d)) lines.push('Spine CT hardware (+' + M.HARDWARE_BONUS + ' each): ' + hardwareOn(d));
   lines.push('');
@@ -1129,17 +1201,17 @@ function checkerReport(d){
   lines.push('Each exam (time signed · category · points):');
   rows.forEach(r => {
     const t = r.signed ? (r.signed.split(' ')[0] !== d ? prettyDay(r.signed.split(' ')[0]).slice(0, 3) + ' ' : '') + clockText(Number(r.signed.split(' ')[1])) : 'time not read';
-    lines.push('  ' + t + ' · ' + cat(r) + ' · ' + entryPts(r) + (r.late ? ' (incl. late +' + M.LATE_BONUS + ')' : '') + (r.source === 'manual' ? ' · added by hand' : ''));
+    lines.push('  ' + t + ' · ' + cat(r) + ' · ' + entryPts(r) + (r.late ? ' (incl. late +' + M.LATE_BONUS + ')' : '') + (r.source === 'manual' ? ' · added by hand' : '') + (isSos(d, r.signed) ? ' · SOS' : ''));
   });
   lines.push('');
   lines.push('No patient names or accession numbers are included. Sent from DIG Ledger.');
-  const csv = [['date','reader','time_signed','category','points','late','source'].join(',')].concat(rows.map(r => [d, who, r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', cat(r), entryPts(r), r.late ? 'yes' : '', r.source || ''].map(csvCell).join(',')));
+  const csv = [['date','reader','time_signed','category','points','late','source','sos'].join(',')].concat(rows.map(r => [d, who, r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', cat(r), entryPts(r), r.late ? 'yes' : '', r.source || '', isSos(d, r.signed) ? 'yes' : ''].map(csvCell).join(',')));
   if(hardwareOn(d)) csv.push([d, who, '', 'Spine CT hardware x' + hardwareOn(d), hardwareOn(d) * M.HARDWARE_BONUS, '', 'manual'].map(csvCell).join(','));
   // The same day, as data for Lisa's Google Sheet.
   const payload = { who, day: d, summary: { shift: shifts, target: tg ? tg.target : null, exams: dayRows(d).length, points: total,
       over: tg ? total - tg.target : 0, paidPts: money && !money.off ? money.paid : 0, offPts: money && money.off ? money.paid : 0, past: money && !money.off ? money.past : 0,
-      dollars: money ? money.dollars : 0, late, hardware: hardwareOn(d) },
-    rows: rows.map(r => ({ time: r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', category: cat(r), points: entryPts(r), late: !!r.late, source: r.source || '' })) };
+      dollars: money ? money.dollars : 0, late, hardware: hardwareOn(d), sosPts: money ? money.sos || 0 : 0, sosTimes: sosT },
+    rows: rows.map(r => ({ time: r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', category: cat(r), points: entryPts(r), late: !!r.late, source: r.source || '', sos: isSos(d, r.signed) })) };
   if(hardwareOn(d)) payload.rows.push({ time: '', category: 'Spine CT hardware x' + hardwareOn(d), points: hardwareOn(d) * M.HARDWARE_BONUS, late: false, source: 'manual' });
   return { subject: 'DIG productivity: ' + who + ', ' + d + ' · ' + total + ' pts', text: lines.join('\n'), csv: csv.join('\n') + '\n', who, payload };
 }
