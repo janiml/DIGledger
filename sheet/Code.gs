@@ -20,7 +20,8 @@ function doPost(e) {
   try {
     const data = JSON.parse(e.postData.contents);
     const code = PropertiesService.getScriptProperties().getProperty('GROUP_CODE');
-    if (!code || String(data.code || '').trim().toUpperCase() !== code.trim().toUpperCase()) return reply({ ok: false, error: 'code' });
+    if (!code) return reply({ ok: false, error: 'nocode' });
+    if (String(data.code || '').trim().toUpperCase() !== code.trim().toUpperCase()) return reply({ ok: false, error: 'code' });
     const who = String(data.who || '').replace(/[^A-Za-z .'-]/g, '').trim().slice(0, 40);
     const day = String(data.day || '');
     if (!who || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return reply({ ok: false, error: 'bad' });

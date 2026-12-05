@@ -1154,7 +1154,7 @@ async function sendToSheet(payload){
   const res = await fetch(sheetUrl(), { method: 'POST', body: JSON.stringify(Object.assign({ code: state.sheetCode }, payload)) });
   let out = null; try{ out = await res.json(); }catch(e){}
   if(!out) throw new Error('No answer from the sheet');
-  if(!out.ok) throw new Error(out.error === 'code' ? 'The group code is wrong. Check it in Settings.' : 'The sheet said: ' + out.error);
+  if(!out.ok) throw new Error(out.error === 'nocode' ? 'The sheet has no group code saved yet (Apps Script → Project Settings → Script properties: GROUP_CODE).' : out.error === 'code' ? 'The sheet didn\'t accept the group code "' + state.sheetCode + '". Check it matches GROUP_CODE in the sheet\'s script properties.' : 'The sheet said: ' + out.error);
 }
 (function sheetSetupFromLink(){
   const h = new URLSearchParams(location.hash.slice(1));
@@ -1189,7 +1189,13 @@ onKey($('sendDay'), () => {
     try{ await sendToSheet(rep.payload); mark(); closeSheet(); render(); toast('Sent to Lisa\'s sheet. Sending this day again replaces it.'); }
     catch(e){ b.disabled = false; b.textContent = 'Send to Lisa\'s sheet'; toast((e && e.message && !/fetch|network|load/i.test(e.message) ? e.message : 'Could not reach the sheet (no internet?).') + ' You can send the file instead.'); }
   };
-  sheet.querySelector('#ckFile').onclick = async () => { mark(); const ok = await copyTo(); if(ok) toast('Lisa\'s address is copied: paste it into To'); await shareFile(fname, rep.csv, 'text/csv', { title: rep.subject, text: rep.text }); closeSheet(); };
+  // iPhones only open the share menu straight from the tap: nothing may be awaited before it.
+  // The address is copied alongside (not awaited) so it can be pasted into To.
+  sheet.querySelector('#ckFile').onclick = () => {
+    mark();
+    try{ navigator.clipboard.writeText(checkerEmail()).then(() => toast('Lisa\'s address is copied: paste it into To'), () => {}); }catch(e){}
+    shareFile(fname, rep.csv, 'text/csv', { title: rep.subject, text: rep.text }).finally(closeSheet);
+  };
   // Or just the message, with her address already filled in (no attachment).
   sheet.querySelector('#ckMail').onclick = () => { mark(); location.href = 'mailto:' + encodeURIComponent(checkerEmail()) + '?subject=' + encodeURIComponent(rep.subject) + '&body=' + encodeURIComponent(rep.text); closeSheet(); };
   sheet.querySelector('#ckCancel').onclick = closeSheet;
@@ -1285,7 +1291,8 @@ $('settingsBtn').onclick = () => {
     ck.append(ct, ci); h.parentNode.insertBefore(ck, h);
     const field = (label, val, set, type) => { const l = document.createElement('label'); l.className = 'item';
       const t = document.createElement('span'); t.className = 'ex'; t.textContent = label;
-      const i = document.createElement('input'); i.type = type || 'text'; i.value = val || ''; i.style.width = '60%'; i.autocapitalize = 'off'; i.spellcheck = false;
+      const i = document.createElement('input'); i.type = type || 'text'; i.value = val || ''; i.style.width = '60%'; i.autocapitalize = 'off'; i.spellcheck = false; i.setAttribute('autocorrect', 'off'); i.setAttribute('autocomplete', 'off');
+      i.oninput = () => { set(i.value.trim()); save(); };
       i.onchange = () => { set(i.value.trim()); save(); }; l.append(t, i); h.parentNode.insertBefore(l, h); };
     field('Lisa\'s sheet address', sheetUrl(), v => { if(v && v !== SHEET_URL) state.sheetUrl = v; else delete state.sheetUrl; }, 'url');
     field('Sheet group code', state.sheetCode, v => { if(v) state.sheetCode = v; else delete state.sheetCode; }); }
