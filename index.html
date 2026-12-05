@@ -1189,7 +1189,13 @@ onKey($('sendDay'), () => {
     try{ await sendToSheet(rep.payload); mark(); closeSheet(); render(); toast('Sent to Lisa\'s sheet. Sending this day again replaces it.'); }
     catch(e){ b.disabled = false; b.textContent = 'Send to Lisa\'s sheet'; toast((e && e.message && !/fetch|network|load/i.test(e.message) ? e.message : 'Could not reach the sheet (no internet?).') + ' You can send the file instead.'); }
   };
-  sheet.querySelector('#ckFile').onclick = async () => { mark(); const ok = await copyTo(); if(ok) toast('Lisa\'s address is copied: paste it into To'); await shareFile(fname, rep.csv, 'text/csv', { title: rep.subject, text: rep.text }); closeSheet(); };
+  // iPhones only open the share menu straight from the tap: nothing may be awaited before it.
+  // The address is copied alongside (not awaited) so it can be pasted into To.
+  sheet.querySelector('#ckFile').onclick = () => {
+    mark();
+    try{ navigator.clipboard.writeText(checkerEmail()).then(() => toast('Lisa\'s address is copied: paste it into To'), () => {}); }catch(e){}
+    shareFile(fname, rep.csv, 'text/csv', { title: rep.subject, text: rep.text }).finally(closeSheet);
+  };
   // Or just the message, with her address already filled in (no attachment).
   sheet.querySelector('#ckMail').onclick = () => { mark(); location.href = 'mailto:' + encodeURIComponent(checkerEmail()) + '?subject=' + encodeURIComponent(rep.subject) + '&body=' + encodeURIComponent(rep.text); closeSheet(); };
   sheet.querySelector('#ckCancel').onclick = closeSheet;
