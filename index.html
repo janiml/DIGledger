@@ -188,12 +188,11 @@ h2{font-family:var(--mono);font-size:11.5px;letter-spacing:.12em;text-transform:
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
       Take worklist photos
     </button>
-    <button class="btn btn-quiet" id="scanBtn">Choose photos</button>
+    <button class="btn btn-quiet" id="liveBtn">Live camera</button>
     <button class="btn btn-quiet" id="manualBtn">By hand</button>
-    <input type="file" id="fileInput" accept="image/*" multiple hidden>
     <input type="file" id="camInput" accept="image/*" capture="environment" hidden>
   </div>
-  <p class="hint">Hold the phone over one page of Completed Jobs, straight on, and keep it still: the photo is taken on its own. Then go to the next page and hold still again. Photos taken here arrive full size; ones picked from your library come in smaller and read worse. Patient names are never saved.</p>
+  <p class="hint">Take one photo per page of Completed Jobs: stand back a step, hold the phone straight on, tap the text to focus, no flash. Or try the live camera: hold still over a page and it takes the photo on its own. Patient names are never saved.</p>
 
   <section>
     <h2><span>Exams this day</span><span><span id="sendDay" role="button" tabindex="0" style="cursor:pointer;color:var(--teal);margin-right:14px">Send to checker</span><span id="exportDay" role="button" tabindex="0" style="cursor:pointer;color:var(--teal)">Export CSV</span></span></h2>
@@ -561,7 +560,6 @@ function prepareImage(file){
   });
 }
 
-$('scanBtn').onclick = () => $('fileInput').click();
 
 // ---------- camera: one page at a time, with a blur check right after each shot ----------
 // Sharpness: the strongest edges relative to the photo's own contrast, measured at a fixed size.
@@ -590,13 +588,16 @@ function sharpnessOfFile(file){
 }
 let shots = [];
 const dropShots = () => { shots.forEach(s => URL.revokeObjectURL(s.url)); shots = []; };
-$('camBtn').onclick = () => { dropShots(); if(!liveCamera()) $('camInput').click(); };
+// The phone's own camera is the default: full-size photos with tap-to-focus read best.
+$('camBtn').onclick = () => { dropShots(); $('camInput').click(); };
+// The live camera is the second choice: it takes each page on its own when steady.
+$('liveBtn').onclick = () => { dropShots(); if(!liveCamera()) $('camInput').click(); };
 
 // ---------- live camera: hold the phone over the screen and it takes each page on its own ----------
 // Like a bank app's check deposit: when the picture is steady and sharp for a moment it snaps,
 // then waits for the screen to change (the next page) before taking another.
 function liveCamera(){
-  if(!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) || localStorage.getItem('dig-live-off') === '1') return false;
+  if(!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) return false;
   const ov = document.createElement('div'); ov.className = 'live';
   ov.innerHTML = '<video playsinline muted autoplay></video><div class="frame"></div><div class="meter"><i></i></div><div class="flash"></div><div class="msg">Starting camera…</div><button class="reg">Use the regular camera</button>' +
     '<div class="bar"><button class="x">Cancel</button><button class="shutter" aria-label="Take photo now"></button><button class="done" disabled>Read</button></div>';
@@ -609,8 +610,8 @@ function liveCamera(){
   const close = () => { closed = true; clearInterval(timer); if(stream) stream.getTracks().forEach(t => t.stop()); ov.remove(); document.body.style.overflow = ''; };
   const fallback = (why) => { close(); toast(why); $('camInput').click(); };
   ov.querySelector('.x').onclick = () => { close(); dropShots(); };
-  // Some phones focus better with their own camera app: remember the choice.
-  ov.querySelector('.reg').onclick = () => { localStorage.setItem('dig-live-off', '1'); close(); toast('Using the regular camera from now on. Turn the live camera back on in Settings.'); if(shots.length) showShot(null); else $('camInput').click(); };
+  // Switch to the phone's own camera, keeping any pages already taken.
+  ov.querySelector('.reg').onclick = () => { close(); if(shots.length) showShot(null); else $('camInput').click(); };
   done.onclick = () => { if(!shots.length) return; const files = shots.map(x => x.file); close(); dropShots(); runScan(files); };
   const snap = (score) => {
     if(busy) return; busy = true;
@@ -693,7 +694,6 @@ function showShot(last){
   cancel.onclick = () => { if(blurry) URL.revokeObjectURL(last.url); dropShots(); closeSheet(); };
   links.append(cancel); sheet.append(links);
 }
-$('fileInput').onchange = (e) => { const files = Array.from(e.target.files||[]); e.target.value = ''; if(files.length) runScan(files); };
 
 async function runScan(files){
   scanning = true;
@@ -1234,12 +1234,8 @@ $('settingsBtn').onclick = () => {
   const sheet = openSheet();
   sheet.innerHTML = '<h3>Schedule and targets</h3><div class="sub">The group schedule loads with the app. Pick your name to see each day\'s target and your bonus: $' + S.BONUS_PER_POINT + ' a point over target; $' + S.OFF_RATE + ' a point on days off. On a shift, the first ' + S.UNLOCK_OVER + ' over pay $' + S.BONUS_PER_POINT + '; past that, work signed outside your shift\'s hours pays $' + S.OFF_RATE + ', up to the cap of ' + S.CAP_WEEKDAY + ' over on weekdays and ' + S.CAP_WEEKEND + ' on weekends and holidays. You can also load a schedule CSV yourself.</div><div class="sched-status" id="schedStatus"></div><label class="field" id="schedWhoField" hidden><span>Your name on the schedule</span><select id="schedWho"></select></label><div class="list ptable" id="tg"></div><div class="links"><button id="schedLoad">Load schedule CSV</button><button id="schedClear" hidden>Remove schedule</button><input type="file" id="schedFile" accept=".csv,text/csv,text/comma-separated-values,text/plain" hidden></div><h3>Point values</h3><div class="sub">Changes apply to exams you add from now on.</div><div class="list ptable" id="pt"></div><div class="links"><button id="resetPts">Reset to chart</button><button id="forget">Forget picks for unlisted exams</button></div><h3>Backup</h3><div class="sub">Your log lives on this phone only. Save a backup file now and then.</div><div class="links"><button id="backup">Save backup</button><button id="restore">Restore from backup</button><input type="file" id="restoreFile" accept="application/json,.json" hidden></div><div class="sheet-actions" style="grid-template-columns:1fr"><button class="btn btn-primary" id="done">Done</button></div>';
   setupSchedule(sheet);
-  // Camera choice: live (takes each page on its own) or the phone's regular camera.
-  { const lab = document.createElement('label'); lab.className = 'item';
-    const t = document.createElement('span'); t.className = 'ex'; t.textContent = 'Live camera: takes each page on its own when steady';
-    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = localStorage.getItem('dig-live-off') !== '1';
-    cb.onchange = () => { if(cb.checked) localStorage.removeItem('dig-live-off'); else localStorage.setItem('dig-live-off', '1'); };
-    lab.append(t, cb); const h = sheet.querySelector('h3'); h.parentNode.insertBefore(lab, h);
+  {
+    const h = sheet.querySelector('h3');
     const ck = document.createElement('label'); ck.className = 'item';
     const ct = document.createElement('span'); ct.className = 'ex'; ct.textContent = 'Checker email';
     const ci = document.createElement('input'); ci.type = 'email'; ci.value = checkerEmail(); ci.style.width = '60%';
