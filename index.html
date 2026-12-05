@@ -196,7 +196,7 @@ h2{font-family:var(--mono);font-size:11.5px;letter-spacing:.12em;text-transform:
   <p class="hint">Hold the phone over one page of Completed Jobs, straight on, and keep it still: the photo is taken on its own. Then go to the next page and hold still again. Photos taken here arrive full size; ones picked from your library come in smaller and read worse. Patient names are never saved.</p>
 
   <section>
-    <h2><span>Exams this day</span><span id="exportDay" role="button" tabindex="0" style="cursor:pointer;color:var(--teal)">Export CSV</span></h2>
+    <h2><span>Exams this day</span><span><span id="sendDay" role="button" tabindex="0" style="cursor:pointer;color:var(--teal);margin-right:14px">Send to checker</span><span id="exportDay" role="button" tabindex="0" style="cursor:pointer;color:var(--teal)">Export CSV</span></span></h2>
     <div class="list" id="items"></div>
   </section>
 
@@ -1099,6 +1099,60 @@ const onKey = (el, fn) => { el.onclick = fn; el.onkeydown = (e) => { if(e.key===
 onKey($('exportDay'), () => { if(!dayRows(current).length) return toast('Nothing logged on this day yet.'); shareFile('dig-ledger-' + current + '.csv', toCsv([current]), 'text/csv'); });
 onKey($('exportAll'), () => { const ds = Object.keys(state.days).filter(k => dayRows(k).length).sort(); if(!ds.length) return toast('Nothing logged yet.'); shareFile('dig-ledger-all.csv', toCsv(ds), 'text/csv'); });
 
+// ---------- report for the checker ----------
+// No patient information: no names, no accession numbers, and not even the exam name as read
+// from the photo (a name fragment can end up in it). Each exam is its chart category, the time
+// it was signed, and its points.
+const CHECKER_EMAIL = 'digproductivity@gmail.com';
+const checkerEmail = () => (state.checker || CHECKER_EMAIL).trim();
+function checkerReport(d){
+  const who = state.schedule && state.schedule.name ? state.schedule.name : 'Reader';
+  const rows = dayRows(d).slice().sort((a, b) => (a.signed ? Number(a.signed.split(' ')[1]) + (a.signed.split(' ')[0] > d ? 1440 : 0) : 1e9) - (b.signed ? Number(b.signed.split(' ')[1]) + (b.signed.split(' ')[0] > d ? 1440 : 0) : 1e9));
+  const cat = (r) => r.key && r.key !== 'learned' && M.DEFAULT_POINTS[r.key] ? labelFor(r.key) : 'Not on the chart (' + (r.points||0) + ' pts, set by reader)';
+  const total = dayRows(d).reduce((t, r) => t + entryPts(r), 0) + hardwareOn(d) * M.HARDWARE_BONUS;
+  const tg = targetOn(d), shifts = shiftsOn(d).join(', '), money = dayMoney(d);
+  const lines = [];
+  lines.push('DIG productivity: ' + who + ', ' + prettyDay(d) + ' (' + d + ')');
+  lines.push('Schedule: ' + (shifts || 'not on the schedule') + (tg ? ' · target ' + tg.target : ' · day off'));
+  lines.push('Exams: ' + dayRows(d).length + ' · points: ' + total + (tg ? ' (' + (total - tg.target >= 0 ? '+' : '') + (total - tg.target) + ' vs target)' : ''));
+  if(money){
+    if(money.off) lines.push('Day off: ' + money.total + ' pts at $' + S.OFF_RATE + ' = $' + money.dollars);
+    else lines.push('Bonus: ' + money.at5 + ' pts at $' + S.BONUS_PER_POINT + (money.at10 ? ' + ' + money.at10 + ' pts at $' + S.OFF_RATE + ' (signed outside shift hours)' : '') + ' = $' + money.dollars + (money.past ? ' · ' + money.past + ' pts over the cap of ' + money.cap + ', not paid' : ''));
+  }
+  const late = dayRows(d).filter(r => r.late).length;
+  if(late) lines.push('Late reads (+' + M.LATE_BONUS + ' each): ' + late);
+  if(hardwareOn(d)) lines.push('Spine CT hardware (+' + M.HARDWARE_BONUS + ' each): ' + hardwareOn(d));
+  lines.push('');
+  lines.push('By category:');
+  const by = {};
+  dayRows(d).forEach(r => { const c = cat(r); by[c] = by[c] || { n: 0, p: 0 }; by[c].n++; by[c].p += entryPts(r); });
+  Object.keys(by).sort((a, b) => by[b].p - by[a].p).forEach(c => lines.push('  ' + by[c].n + ' × ' + c + ' = ' + by[c].p + ' pts'));
+  lines.push('');
+  lines.push('Each exam (time signed · category · points):');
+  rows.forEach(r => {
+    const t = r.signed ? (r.signed.split(' ')[0] !== d ? prettyDay(r.signed.split(' ')[0]).slice(0, 3) + ' ' : '') + clockText(Number(r.signed.split(' ')[1])) : 'time not read';
+    lines.push('  ' + t + ' · ' + cat(r) + ' · ' + entryPts(r) + (r.late ? ' (incl. late +' + M.LATE_BONUS + ')' : '') + (r.source === 'manual' ? ' · added by hand' : ''));
+  });
+  lines.push('');
+  lines.push('No patient names or accession numbers are included. Sent from DIG Ledger.');
+  const csv = [['date','reader','time_signed','category','points','late','source'].join(',')].concat(rows.map(r => [d, who, r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', cat(r), entryPts(r), r.late ? 'yes' : '', r.source || ''].map(csvCell).join(',')));
+  if(hardwareOn(d)) csv.push([d, who, '', 'Spine CT hardware x' + hardwareOn(d), hardwareOn(d) * M.HARDWARE_BONUS, '', 'manual'].map(csvCell).join(','));
+  return { subject: 'DIG productivity: ' + who + ', ' + d + ' · ' + total + ' pts', text: lines.join('\n'), csv: csv.join('\n') + '\n', who };
+}
+onKey($('sendDay'), () => {
+  if(!dayRows(current).length) return toast('Nothing logged on this day yet.');
+  const d = current, rep = checkerReport(d), sheet = openSheet();
+  sheet.innerHTML = '<h3>Send to checker</h3><div class="sub">Goes to <b id="ckTo"></b>. No patient names or accession numbers: just exam categories, times and points.</div><pre id="ckText" style="white-space:pre-wrap;font-size:12.5px;background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:10px;max-height:40vh;overflow:auto;margin:0"></pre><div class="sheet-actions"><button class="btn btn-quiet" id="ckFile">Share file</button><button class="btn btn-primary" id="ckMail">Email it</button></div><div class="links"><button id="ckCancel">Cancel</button></div>';
+  sheet.querySelector('#ckTo').textContent = checkerEmail();
+  sheet.querySelector('#ckText').textContent = rep.text;
+  const mark = () => { state.sent = state.sent || {}; state.sent[d] = Date.now(); save(); };
+  // Opens the phone's mail app with the address, subject and report filled in: tap Send.
+  sheet.querySelector('#ckMail').onclick = () => { mark(); location.href = 'mailto:' + encodeURIComponent(checkerEmail()) + '?subject=' + encodeURIComponent(rep.subject) + '&body=' + encodeURIComponent(rep.text); closeSheet(); };
+  // Or share it as a spreadsheet file (pick Gmail, Mail, etc. and enter the address).
+  sheet.querySelector('#ckFile').onclick = async () => { mark(); await shareFile('dig-productivity-' + rep.who.replace(/\W+/g, '-') + '-' + d + '.csv', rep.csv, 'text/csv'); closeSheet(); };
+  sheet.querySelector('#ckCancel').onclick = closeSheet;
+});
+
 // ---------- settings ----------
 // Merge a parsed schedule into what's stored. A newer export replaces the dates it covers and keeps everything else.
 function mergeSchedule(p){
@@ -1185,7 +1239,12 @@ $('settingsBtn').onclick = () => {
     const t = document.createElement('span'); t.className = 'ex'; t.textContent = 'Live camera: takes each page on its own when steady';
     const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = localStorage.getItem('dig-live-off') !== '1';
     cb.onchange = () => { if(cb.checked) localStorage.removeItem('dig-live-off'); else localStorage.setItem('dig-live-off', '1'); };
-    lab.append(t, cb); const h = sheet.querySelector('h3'); h.parentNode.insertBefore(lab, h); }
+    lab.append(t, cb); const h = sheet.querySelector('h3'); h.parentNode.insertBefore(lab, h);
+    const ck = document.createElement('label'); ck.className = 'item';
+    const ct = document.createElement('span'); ct.className = 'ex'; ct.textContent = 'Checker email';
+    const ci = document.createElement('input'); ci.type = 'email'; ci.value = checkerEmail(); ci.style.width = '60%';
+    ci.onchange = () => { const v = ci.value.trim(); if(!v || v === CHECKER_EMAIL) delete state.checker; else state.checker = v; save(); };
+    ck.append(ct, ci); h.parentNode.insertBefore(ck, h); }
   const pt = sheet.querySelector('#pt');
   Object.keys(M.DEFAULT_POINTS).sort((a,b)=>pointsFor(a)-pointsFor(b)).forEach(k => {
     const el = document.createElement('label'); el.className = 'item';
