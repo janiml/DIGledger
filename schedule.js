@@ -11,6 +11,10 @@
   // On a worked day, SOS points pay OFF_RATE once the day is SOS_UNLOCK points over target, and
   // they're paid on top of the cap. On a day off every point already pays OFF_RATE.
   const SOS_UNLOCK = 100, SOS_EVENING = 20 * 60;
+  // Helper shift: 6-9 pm on Saturday and Sunday, signed up for separately (with its own flat fee,
+  // paid outside the app). Every point signed in those hours pays HELPER_RATE, kept apart from
+  // the rest of the day: it doesn't count toward the target, the cap, the off-day rate or SOS.
+  const HELPER_RATE = 5, HELPER_FROM = 18 * 60, HELPER_TO = 21 * 60;
 
   // Minimal CSV reader that handles quoted fields.
   function parseCsv(text) {
@@ -165,6 +169,11 @@
   // Off days: every point pays OFF_RATE (no cap in the app; the group checks the day's limit).
   function dayPay(items, target, shift, day, cap) {
     items = items || [];
+    const helper = items.reduce((s, it) => s + (it.helper ? it.pts || 0 : 0), 0);
+    if (helper) {
+      const rest = dayPay(items.filter(it => !it.helper), target, shift, day, cap);
+      return Object.assign(rest, { helper, total: rest.total + helper, dollars: rest.dollars + helper * HELPER_RATE });
+    }
     const total = items.reduce((s, it) => s + (it.pts || 0), 0);
     const sosAll = items.reduce((s, it) => s + (it.sos ? it.pts || 0 : 0), 0);
     if (target == null) return { off: true, total, over: 0, paid: total, past: 0, sos: sosAll, rate: OFF_RATE, dollars: total * OFF_RATE };
@@ -186,6 +195,13 @@
       dollars: paid * BONUS_PER_POINT + sos * OFF_RATE };
   }
 
+  // Is this minute in a weekend helper shift?
+  function helperHours(day, minutes) {
+    const [y, m, d] = day.split('-').map(Number), dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    return (dow === 0 || dow === 6) && minutes != null && minutes >= HELPER_FROM && minutes < HELPER_TO;
+  }
+  const isWeekend = (day) => { const [y, m, d] = day.split('-').map(Number), dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); return dow === 0 || dow === 6; };
+
   // Is this minute (minutes after midnight of `day`, past 1440 for after midnight) in SOS hours?
   function sosHours(day, minutes, holiday) {
     const [y, m, d] = day.split('-').map(Number), dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
@@ -193,7 +209,7 @@
     return minutes != null && minutes >= SOS_EVENING;
   }
 
-  const api = { dayPay, sosHours, SOS_UNLOCK, capFor, CAP_WEEKDAY, CAP_WEEKEND, OFF_RATE, HIDDEN_NAMES, isListed, shiftHours, readingShift, creditDay, addDays, parseCsv, parseSchedule, defaultTarget, dayTarget, bonus, BONUS_PER_POINT };
+  const api = { dayPay, sosHours, SOS_UNLOCK, helperHours, isWeekend, HELPER_RATE, capFor, CAP_WEEKDAY, CAP_WEEKEND, OFF_RATE, HIDDEN_NAMES, isListed, shiftHours, readingShift, creditDay, addDays, parseCsv, parseSchedule, defaultTarget, dayTarget, bonus, BONUS_PER_POINT };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DIGSchedule = api;
 })(typeof window !== 'undefined' ? window : globalThis);

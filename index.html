@@ -72,8 +72,9 @@ button{cursor:pointer}
 
 .wrap{padding:18px max(16px,env(safe-area-inset-right,0px)) calc(40px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));display:flex;flex-direction:column;gap:18px}
 .actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-#camBtn,#sosBtn{grid-column:1/-1}
+#camBtn{grid-column:1/-1}
 #sosBtn.on{background:#c0392b;color:#fff;border-color:#c0392b}
+#helperBtn.on{background:var(--teal);color:#fff;border-color:var(--teal)}
 .shot{display:block;max-width:100%;max-height:38vh;margin:0 auto 12px;border-radius:10px;border:1px solid var(--line)}
 .shot-ok{color:var(--teal)}
 .live{position:fixed;inset:0;z-index:60;background:#000;display:flex;flex-direction:column;color:#fff}
@@ -191,7 +192,8 @@ h2{font-family:var(--mono);font-size:11.5px;letter-spacing:.12em;text-transform:
     </button>
     <button class="btn btn-quiet" id="liveBtn">Live camera</button>
     <button class="btn btn-quiet" id="manualBtn">By hand</button>
-    <button class="btn btn-quiet" id="sosBtn">SOS: help the on-call</button>
+    <button class="btn btn-quiet" id="sosBtn">SOS mode</button>
+    <button class="btn btn-quiet" id="helperBtn">Helper 6-9</button>
     <input type="file" id="camInput" accept="image/*" capture="environment" hidden>
   </div>
   <p class="hint">Take one photo per page of Completed Jobs: stand back a step, hold the phone straight on, tap the text to focus, no flash. Or try the live camera: hold still over a page and it takes the photo on its own. Patient names are never saved.</p>
@@ -280,10 +282,13 @@ const isSos = (d, signed) => {
 const sosTimes = (d) => sosList().filter(x => { const a = new Date(x.s); const k = a.getFullYear() + '-' + String(a.getMonth()+1).padStart(2,'0') + '-' + String(a.getDate()).padStart(2,'0');
   return k === d || k === S.addDays(d, 1) && a.getHours() < 6; });
 const clockOf = (ms) => clockText(new Date(ms).getHours() * 60 + new Date(ms).getMinutes());
+// ---------- helper shift: 6-9 pm Sat/Sun, $5 a point, marked with one tap for the day ----------
+const helperOn = (d) => !!(state.helperDays && state.helperDays[d]);
+const isHelper = (d, signed) => helperOn(d) && !!signed && signed.split(' ')[1] != null && signed.split(' ')[1] !== '' && S.helperHours(d, minutesOn(d, signed));
 const dayMoney = (d) => {
   const sc = state.schedule; if(!sc || !sc.name || !(sc.span && sc.span[d])) return null;
   const tg = targetOn(d);
-  const items = dayRows(d).map(r => ({ pts: entryPts(r), signed: r.signed || null, sos: isSos(d, r.signed) }));
+  const items = dayRows(d).map(r => ({ pts: entryPts(r), signed: r.signed || null, sos: isSos(d, r.signed), helper: isHelper(d, r.signed) }));
   if(hardwareOn(d)) items.push({ pts: hardwareOn(d) * M.HARDWARE_BONUS, signed: null });
   return S.dayPay(items, tg ? tg.target : null, tg ? S.readingShift(shiftsOn(d), state.targets) : null, d, tg ? S.capFor(d, shiftsOn(d)) : null);
 };
@@ -397,7 +402,9 @@ function pointSelect(value, allowAsk){
 function renderSos(){
   const b = $('sosBtn'), on = sosActive();
   b.classList.toggle('on', !!on);
-  b.textContent = on ? 'SOS on since ' + clockOf(on.s) + ' · tap to end' : 'SOS: help the on-call';
+  b.textContent = on ? 'SOS on · ' + clockOf(on.s) : 'SOS mode';
+  const h = $('helperBtn'), hon = helperOn(current);
+  h.classList.toggle('on', hon); h.textContent = hon ? 'Helper 6-9 ✓' : 'Helper 6-9';
 }
 function renderGoal(){
   renderSos();
@@ -414,7 +421,7 @@ function renderGoal(){
     if(shifts.length) left.append(' · ' + shifts.map(titleCase).join(' · '));
     right.textContent = money(S.OFF_RATE) + ' per point';
     const st = document.createElement('div'); st.className = 'g-row'; st.style.marginTop = '7px';
-    const s1 = document.createElement('span'); s1.className = 'g-status'; s1.textContent = pts ? pts + ' pts · ' + money(pay.dollars) : 'Extra work today earns ' + money(S.OFF_RATE) + ' a point';
+    const s1 = document.createElement('span'); s1.className = 'g-status'; s1.textContent = pts ? pts + ' pts · ' + money(pay.dollars) + (pay.helper ? ' (helper ' + pay.helper + ' at ' + money(S.HELPER_RATE) + ')' : '') : 'Extra work today earns ' + money(S.OFF_RATE) + ' a point';
     st.append(s1); g.append(st); if(pts) g.classList.add('hit'); return;
   }
   if(!tg){
@@ -433,7 +440,8 @@ function renderGoal(){
     g.classList.add('hit'); const dollars = pay ? pay.dollars : b.dollars;
     s1.textContent = b.over ? '+' + b.over + ' over · ' + money(dollars) : 'Target reached';
     // Every point over target pays the shift rate, up to the cap.
-    if(pay && pay.sos) s2.textContent = 'SOS ' + pay.sos + ' pts at ' + money(S.OFF_RATE) + (pay.past ? ' · cap reached' : '');
+    if(pay && pay.helper) s2.textContent = 'Helper ' + pay.helper + ' pts at ' + money(S.HELPER_RATE) + (pay.sos ? ' · SOS ' + pay.sos : '');
+    else if(pay && pay.sos) s2.textContent = 'SOS ' + pay.sos + ' pts at ' + money(S.OFF_RATE) + (pay.past ? ' · cap reached' : '');
     else if(pay && sosActive() && pay.toSos) s2.textContent = 'SOS: ' + pay.toSos + ' more to unlock ' + money(S.OFF_RATE);
     else if(pay && pay.past) s2.textContent = 'Cap reached · ' + pay.past + ' pts not paid';
     else if(pay && pay.cap != null) s2.textContent = money(S.BONUS_PER_POINT) + '/pt · ' + (pay.cap - pay.over) + ' to cap';
@@ -445,6 +453,20 @@ function renderGoal(){
 
 const localDay = (ms) => { const a = new Date(ms); return a.getFullYear() + '-' + String(a.getMonth()+1).padStart(2,'0') + '-' + String(a.getDate()).padStart(2,'0'); };
 const toLocalInput = (ms) => { const a = new Date(ms - new Date(ms).getTimezoneOffset() * 60000); return a.toISOString().slice(0, 16); };
+$('helperBtn').onclick = () => {
+  if(typeof S.helperHours !== 'function') return toast('The app is still updating. Close it completely and open it again.');
+  const d = current;
+  if(!S.isWeekend(d)) return toast('Helper shifts are 6–9 PM on Saturday and Sunday.');
+  const sheet = openSheet(), on = helperOn(d);
+  const pay = dayMoney(d);
+  sheet.innerHTML = '<h3>Helper 6-9 · ' + prettyDay(d) + '</h3><div class="sub" id="hpTxt"></div><div class="sheet-actions"><button class="btn btn-quiet" id="hpCancel">Close</button><button class="btn btn-primary" id="hpGo"></button></div>';
+  sheet.querySelector('#hpTxt').textContent = on
+    ? 'You\'re the helper this day. Every point signed 6–9 PM pays ' + money(S.HELPER_RATE) + ', separate from the rest of the day' + (pay && pay.helper ? ': ' + pay.helper + ' pts so far = ' + money(pay.helper * S.HELPER_RATE) + '.' : '.') + ' The sign-up fee is paid separately.'
+    : 'Signed up as the helper this day? Every point signed 6–9 PM will pay ' + money(S.HELPER_RATE) + ', separate from the rest of the day (not toward your target, the off-day rate or SOS). The sign-up fee is paid separately.';
+  const go = sheet.querySelector('#hpGo'); go.textContent = on ? 'I wasn\'t the helper' : 'I\'m the helper this day';
+  go.onclick = () => { state.helperDays = state.helperDays || {}; if(on) delete state.helperDays[d]; else state.helperDays[d] = true; save(); closeSheet(); render(); toast(on ? 'Helper removed for ' + prettyDay(d) : 'Helper 6-9 on for ' + prettyDay(d)); };
+  sheet.querySelector('#hpCancel').onclick = closeSheet;
+};
 $('sosBtn').onclick = () => {
   // A half-finished update (new page, older helper file) would make this fail silently.
   if(typeof S.sosHours !== 'function'){ toast('The app is still updating. Close it completely and open it again.'); return; }
@@ -1189,11 +1211,14 @@ function checkerReport(d){
   lines.push('Schedule: ' + (shifts || 'not on the schedule') + (tg ? ' · target ' + tg.target : ' · day off'));
   lines.push('Exams: ' + dayRows(d).length + ' · points: ' + total + (tg ? ' (' + (total - tg.target >= 0 ? '+' : '') + (total - tg.target) + ' vs target)' : ''));
   if(money){
-    if(money.off) lines.push('Day off: ' + money.total + ' pts at $' + S.OFF_RATE + ' = $' + money.dollars);
-    else lines.push('Bonus: ' + money.paid + ' pts over target at $' + S.BONUS_PER_POINT + (money.sos ? ' + ' + money.sos + ' SOS pts at $' + S.OFF_RATE : '') + ' = $' + money.dollars + (money.past ? ' · ' + money.past + ' pts over the cap of ' + money.cap + ', not paid' : ''));
+    const hp = money.helper || 0, restDollars = money.dollars - hp * S.HELPER_RATE;
+    if(money.off) lines.push('Day off: ' + money.paid + ' pts at $' + S.OFF_RATE + ' = $' + restDollars);
+    else lines.push('Bonus: ' + money.paid + ' pts over target at $' + S.BONUS_PER_POINT + (money.sos ? ' + ' + money.sos + ' SOS pts at $' + S.OFF_RATE : '') + ' = $' + restDollars + (money.past ? ' · ' + money.past + ' pts over the cap of ' + money.cap + ', not paid' : ''));
   }
   const late = dayRows(d).filter(r => r.late).length;
   const sosT = sosTimes(d).map(x => clockOf(x.s) + '–' + (x.e ? clockOf(x.e) : 'now')).join(', ');
+  if(money && money.helper) lines.push('Helper 6–9 PM: ' + money.helper + ' pts at $' + S.HELPER_RATE + ' = $' + money.helper * S.HELPER_RATE + ' (sign-up fee not included) · day total $' + money.dollars);
+  else if(helperOn(d)) lines.push('Helper 6–9 PM: signed up, no points signed 6–9 PM yet');
   if(sosT) lines.push('SOS help: ' + sosT + (money && money.sos ? ' · ' + money.sos + ' pts at $' + S.OFF_RATE + (money.off ? '' : ' (past ' + S.SOS_UNLOCK + ' over target, on top of the cap)') : money && !money.off ? ' · no SOS points past ' + S.SOS_UNLOCK + ' over target' : ''));
   if(late) lines.push('Late reads (+' + M.LATE_BONUS + ' each): ' + late);
   if(hardwareOn(d)) lines.push('Spine CT hardware (+' + M.HARDWARE_BONUS + ' each): ' + hardwareOn(d));
@@ -1206,17 +1231,17 @@ function checkerReport(d){
   lines.push('Each exam (time signed · category · points):');
   rows.forEach(r => {
     const t = r.signed ? (r.signed.split(' ')[0] !== d ? prettyDay(r.signed.split(' ')[0]).slice(0, 3) + ' ' : '') + clockText(Number(r.signed.split(' ')[1])) : 'time not read';
-    lines.push('  ' + t + ' · ' + cat(r) + ' · ' + entryPts(r) + (r.late ? ' (incl. late +' + M.LATE_BONUS + ')' : '') + (r.source === 'manual' ? ' · added by hand' : '') + (isSos(d, r.signed) ? ' · SOS' : ''));
+    lines.push('  ' + t + ' · ' + cat(r) + ' · ' + entryPts(r) + (r.late ? ' (incl. late +' + M.LATE_BONUS + ')' : '') + (r.source === 'manual' ? ' · added by hand' : '') + (isHelper(d, r.signed) ? ' · helper' : isSos(d, r.signed) ? ' · SOS' : ''));
   });
   lines.push('');
   lines.push('No patient names or accession numbers are included. Sent from DIG Ledger.');
-  const csv = [['date','reader','time_signed','category','points','late','source','sos'].join(',')].concat(rows.map(r => [d, who, r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', cat(r), entryPts(r), r.late ? 'yes' : '', r.source || '', isSos(d, r.signed) ? 'yes' : ''].map(csvCell).join(',')));
+  const csv = [['date','reader','time_signed','category','points','late','source','sos','helper'].join(',')].concat(rows.map(r => [d, who, r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', cat(r), entryPts(r), r.late ? 'yes' : '', r.source || '', isSos(d, r.signed) && !isHelper(d, r.signed) ? 'yes' : '', isHelper(d, r.signed) ? 'yes' : ''].map(csvCell).join(',')));
   if(hardwareOn(d)) csv.push([d, who, '', 'Spine CT hardware x' + hardwareOn(d), hardwareOn(d) * M.HARDWARE_BONUS, '', 'manual'].map(csvCell).join(','));
   // The same day, as data for Lisa's Google Sheet.
   const payload = { who, day: d, summary: { shift: shifts, target: tg ? tg.target : null, exams: dayRows(d).length, points: total,
       over: tg ? total - tg.target : 0, paidPts: money && !money.off ? money.paid : 0, offPts: money && money.off ? money.paid : 0, past: money && !money.off ? money.past : 0,
-      dollars: money ? money.dollars : 0, late, hardware: hardwareOn(d), sosPts: money ? money.sos || 0 : 0, sosTimes: sosT },
-    rows: rows.map(r => ({ time: r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', category: cat(r), points: entryPts(r), late: !!r.late, source: r.source || '', sos: isSos(d, r.signed) })) };
+      dollars: money ? money.dollars : 0, late, hardware: hardwareOn(d), sosPts: money ? money.sos || 0 : 0, sosTimes: sosT, helperPts: money ? money.helper || 0 : 0 },
+    rows: rows.map(r => ({ time: r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', category: cat(r), points: entryPts(r), late: !!r.late, source: r.source || '', sos: isSos(d, r.signed), helper: isHelper(d, r.signed) })) };
   if(hardwareOn(d)) payload.rows.push({ time: '', category: 'Spine CT hardware x' + hardwareOn(d), points: hardwareOn(d) * M.HARDWARE_BONUS, late: false, source: 'manual' });
   return { subject: 'DIG productivity: ' + who + ', ' + d + ' · ' + total + ' pts', text: lines.join('\n'), csv: csv.join('\n') + '\n', who, payload };
 }
