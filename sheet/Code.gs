@@ -9,6 +9,9 @@
  *   Days    one row per radiologist per day (totals and pay)
  *   Months  totals per radiologist per month (a formula over Days)
  *   <name>  one tab per radiologist, one row per exam
+ * It also reads a "Helpers" tab, if there is one: paste the SignUpGenius helper-shift export
+ * there (or type a date and a name on each row) and the app shows who the day's helper is.
+ * Only the date and the name go to the app, never the email addresses.
  * Sending the same day again replaces that day's rows, so a re-send never double counts.
  */
 
@@ -22,6 +25,7 @@ function doPost(e) {
     const code = PropertiesService.getScriptProperties().getProperty('GROUP_CODE');
     if (!code) return reply({ ok: false, error: 'nocode' });
     if (String(data.code || '').trim().toUpperCase() !== code.trim().toUpperCase()) return reply({ ok: false, error: 'code' });
+    if (data.action === 'helpers') return reply({ ok: true, helpers: helpers(SpreadsheetApp.getActiveSpreadsheet()) });
     const who = String(data.who || '').replace(/[^A-Za-z .'-]/g, '').trim().slice(0, 40);
     const day = String(data.day || '');
     if (!who || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return reply({ ok: false, error: 'bad' });
@@ -34,6 +38,30 @@ function doPost(e) {
 }
 
 function doGet() { return reply({ ok: true, app: 'DIG Ledger sheet' }); }
+
+// The Helpers tab: { 'YYYY-MM-DD': 'First Last' }, '' for a shift nobody signed up for.
+// Takes SignUpGenius's export as pasted (start time, end time, qty, item, first, last, email, ...)
+// or simply a date and a name on each row.
+function helpers(ss) {
+  const sh = ss.getSheetByName('Helpers'); const out = {};
+  if (!sh || sh.getLastRow() < 1) return out;
+  const vals = sh.getRange(1, 1, sh.getLastRow(), Math.min(sh.getLastColumn(), 6)).getDisplayValues();
+  const dateOf = (v) => {
+    let m = String(v).match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (m) return m[3] + '-' + m[1].padStart(2, '0') + '-' + m[2].padStart(2, '0');
+    m = String(v).match(/(\d{4})-(\d{2})-(\d{2})/);
+    return m ? m[0] : null;
+  };
+  vals.forEach(r => {
+    const d = dateOf(r[0]); if (!d) return;
+    let name = [r[4], r[5]].join(' ').trim();
+    if (!name && r[1] && !dateOf(r[1])) name = String(r[1]).trim();
+    name = name.replace(/[^A-Za-z .'-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    if (out[d] && !name) return;
+    out[d] = out[d] && name && out[d] !== name ? out[d] + ' & ' + name : name || out[d] || '';
+  });
+  return out;
+}
 
 function reply(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 

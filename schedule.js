@@ -11,7 +11,7 @@
   // On a worked day, SOS points pay OFF_RATE once the day is SOS_UNLOCK points over target, and
   // they're paid on top of the cap. On a day off every point already pays OFF_RATE.
   const SOS_UNLOCK = 100, SOS_EVENING = 20 * 60;
-  // Helper shift: 6-9 pm on Saturday and Sunday, signed up for separately (with its own flat fee,
+  // Helper shift: 6-9 pm on Saturday, Sunday and holidays, signed up for separately (with its own flat fee,
   // paid outside the app). Every point signed in those hours pays HELPER_RATE, kept apart from
   // the rest of the day: it doesn't count toward the target, the cap, the off-day rate or SOS.
   const HELPER_RATE = 5, HELPER_FROM = 18 * 60, HELPER_TO = 21 * 60;
@@ -195,10 +195,10 @@
       dollars: paid * BONUS_PER_POINT + sos * OFF_RATE };
   }
 
-  // Is this minute in a weekend helper shift?
-  function helperHours(day, minutes) {
+  // Is this minute in a helper shift (6-9 pm on weekends and holidays)?
+  function helperHours(day, minutes, holiday) {
     const [y, m, d] = day.split('-').map(Number), dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-    return (dow === 0 || dow === 6) && minutes != null && minutes >= HELPER_FROM && minutes < HELPER_TO;
+    return (dow === 0 || dow === 6 || !!holiday) && minutes != null && minutes >= HELPER_FROM && minutes < HELPER_TO;
   }
   const isWeekend = (day) => { const [y, m, d] = day.split('-').map(Number), dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); return dow === 0 || dow === 6; };
 
