@@ -90,6 +90,7 @@ button{cursor:pointer}
 .live .done{justify-self:end;background:#4fd1c5 !important;color:#06292b !important;border-radius:12px !important;padding:10px 14px !important}
 .live .done[disabled]{opacity:.35}
 .live .reg{position:absolute;left:0;right:0;margin:auto;width:max-content;bottom:calc(24% - 48px);background:rgba(0,0,0,.45);border:none;color:#fff;font-size:13px;padding:6px 12px;border-radius:14px}
+.live .dbg{position:absolute;right:10px;bottom:calc(24% - 34px);font:11px ui-monospace,monospace;color:rgba(255,255,255,.55)}
 .live .meter{position:absolute;left:6%;right:6%;bottom:calc(24% - 14px);height:6px;border-radius:3px;background:rgba(255,255,255,.2);overflow:hidden}
 .live .meter i{display:block;height:100%;width:0;background:#4fd1c5;transition:width .2s}
 .btn{border:none;border-radius:12px;padding:14px 16px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px}
@@ -726,11 +727,20 @@ $('liveBtn').onclick = () => { dropShots(); if(!liveCamera()) $('camInput').clic
 function liveCamera(){
   if(!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) return false;
   const ov = document.createElement('div'); ov.className = 'live';
-  ov.innerHTML = '<video playsinline muted autoplay></video><div class="frame"></div><div class="meter"><i></i></div><div class="flash"></div><div class="msg">Starting camera…</div><button class="reg">Use the regular camera</button>' +
+  ov.innerHTML = '<video playsinline muted autoplay></video><div class="frame"></div><div class="meter"><i></i></div><div class="flash"></div><div class="msg">Starting camera…</div><div class="dbg"></div><button class="reg">Use the regular camera</button>' +
     '<div class="bar"><button class="x">Cancel</button><button class="shutter" aria-label="Take photo now"></button><button class="done" disabled>Read</button></div>';
   document.body.append(ov); document.body.style.overflow = 'hidden';
   const video = ov.querySelector('video'), msg = ov.querySelector('.msg'), frame = ov.querySelector('.frame'), meter = ov.querySelector('.meter i'), flash = ov.querySelector('.flash'), done = ov.querySelector('.done');
   let stream = null, timer = null, closed = false, prev = null, still = 0, armed = true, busy = false;
+  // While steady, the sharpest frame so far: if none reaches SHARP_OK, the best one is taken after a while.
+  let best = null, waitFrom = 0, ref = null;
+  // A finer copy for spotting the next page: at 48 pixels, rows of text all look alike.
+  const fine = () => { const W = video.videoWidth, H = video.videoHeight, k = 160 / Math.max(W, H), c = document.createElement('canvas');
+    c.width = Math.round(W*k); c.height = Math.round(H*k); const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(video, 0, 0, c.width, c.height);
+    const d = x.getImageData(0, 0, c.width, c.height).data, g = new Uint8Array(d.length / 4);
+    for(let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = (d[i] + d[i+1] + d[i+2]) / 3; return g; };
+  const differs = (a, b) => { if(!a || !b || a.length !== b.length) return 99; let t = 0; for(let j = 0; j < a.length; j++) t += Math.abs(a[j] - b[j]); return t / a.length; };
+  const dbg = ov.querySelector('.dbg');
   const small = document.createElement('canvas'), sg = small.getContext('2d', { willReadFrequently: true });
   const say = (t) => { msg.textContent = t; };
   const count = () => { done.disabled = !shots.length; done.textContent = shots.length ? 'Read ' + shots.length + (shots.length === 1 ? ' page' : ' pages') : 'Read'; };
@@ -740,17 +750,18 @@ function liveCamera(){
   // Switch to the phone's own camera, keeping any pages already taken.
   ov.querySelector('.reg').onclick = () => { close(); if(shots.length) showShot(null); else $('camInput').click(); };
   done.onclick = () => { if(!shots.length) return; const files = shots.map(x => x.file); close(); dropShots(); runScan(files); };
-  const snap = (score) => {
+  const grab = () => { const W = video.videoWidth, H = video.videoHeight, c = document.createElement('canvas'); c.width = W; c.height = H;
+    c.getContext('2d').drawImage(video, 0, 0, W, H); return c; };
+  const snap = (score, canvas) => {
     if(busy) return; busy = true;
-    const W = video.videoWidth, H = video.videoHeight, c = document.createElement('canvas'); c.width = W; c.height = H;
-    c.getContext('2d').drawImage(video, 0, 0, W, H);
+    const c = canvas || grab(); best = null; try{ ref = fine(); }catch(e){ ref = null; }
     flash.classList.add('on'); setTimeout(() => flash.classList.remove('on'), 60);
     if(navigator.vibrate) navigator.vibrate(40);
     c.toBlob((b) => {
       busy = false; if(!b || closed) return;
       const file = new File([b], 'page-' + (shots.length + 1) + '.jpg', { type: 'image/jpeg' });
       shots.push({ file, url: URL.createObjectURL(b), score });
-      count(); armed = false; still = 0;
+      count(); armed = false; still = 0; waitFrom = Date.now();
       say('Got page ' + shots.length + '. Go to the next page, or tap Read.');
     }, 'image/jpeg', 0.95);
   };
@@ -768,9 +779,12 @@ function liveCamera(){
     // A small video stream reads worse than a real photo: use the regular camera instead.
     if(Math.max(video.videoWidth, video.videoHeight) < 1900) return fallback('This phone gives the live camera only a small picture, so the regular camera is used instead.');
     say('Hold the phone over one page. It takes the photo when steady.');
+    waitFrom = Date.now();
     timer = setInterval(() => {
       if(closed || busy || !video.videoWidth) return;
-      const W = video.videoWidth, H = video.videoHeight, sc = 160 / Math.max(W, H);
+      // Motion is judged on a tiny, blurred copy, so a hand's small tremor, camera grain and the
+      // monitor's flicker don't count as moving; only a real move or a new page does.
+      const W = video.videoWidth, H = video.videoHeight, sc = 48 / Math.max(W, H);
       small.width = Math.round(W*sc); small.height = Math.round(H*sc);
       sg.drawImage(video, 0, 0, small.width, small.height);
       const d = sg.getImageData(0, 0, small.width, small.height).data, g = new Uint8Array(d.length / 4);
@@ -778,14 +792,20 @@ function liveCamera(){
       let motion = 99; if(prev && prev.length === g.length){ let sum = 0; for(let j = 0; j < g.length; j++) sum += Math.abs(g[j] - prev[j]); motion = sum / g.length; }
       prev = g;
       // After a photo, wait for the picture to change (next page, or the phone moved) before the next one.
-      if(!armed){ if(motion > 6) { armed = true; say('Hold steady on the next page…'); } meter.style.width = '0'; frame.classList.remove('steady'); return; }
-      const steady = motion < 2.5; frame.classList.toggle('steady', steady);
+      dbg.textContent = 'move ' + (motion > 90 ? '-' : motion.toFixed(1)) + (best ? ' · sharp ' + best.score : '');
+      if(!armed){ if(motion > 9 || differs(fine(), ref) > 12) { armed = true; waitFrom = Date.now(); say('Hold steady on the next page…'); } meter.style.width = '0'; frame.classList.remove('steady'); return; }
+      const steady = motion < 5; frame.classList.toggle('steady', steady);
       still = steady ? still + 1 : 0;
+      if(!steady) best = null;
       meter.style.width = Math.min(100, still / 3 * 100) + '%';
-      if(still < 3) { if(!steady && shots.length === 0) say('Hold the phone over one page. It takes the photo when steady.'); return; }
+      const slow = Date.now() - waitFrom > 7000;
+      if(still < 3) { if(!steady) say(slow ? 'Not taking it? Tap the round button to take it yourself.' : shots.length ? 'Hold steady on the next page…' : 'Hold the phone over one page. It takes the photo when steady.'); return; }
       let score = null; try{ score = sharpnessOf(video, W, H); }catch(e){}
-      if(score != null && score < SHARP_OK){ still = 0; say('Not sharp yet: hold still, or move back a little.'); return; }
-      snap(score);
+      if(score == null || score >= SHARP_OK) return snap(score);
+      // Not sharp enough yet: keep the best frame, and take it if it's fair after 2 seconds steady.
+      if(!best || score > best.score) best = { score, canvas: grab() };
+      if(still >= 11 && best.score >= SHARP_OK * 0.7) return snap(best.score, best.canvas);
+      say(slow ? 'Not sharp: move back a little, or tap the round button to take it yourself.' : 'Focusing… hold still.');
     }, 250);
   }).catch((err) => fallback(err && err.name === 'NotAllowedError' ? 'Camera access was turned down, so the regular camera opens instead. You can allow it in Settings.' : 'The live camera did not start, so the regular camera opens instead.'));
   return true;
