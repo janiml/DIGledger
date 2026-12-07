@@ -1312,8 +1312,10 @@ async function sendToSheet(payload){
 }
 (function sheetSetupFromLink(){
   const h = new URLSearchParams(location.hash.slice(1));
-  if(!h.get('sheet') || !h.get('code')) return;
-  if(/^https:\/\/script\.google(usercontent)?\.com\//.test(h.get('sheet'))){ state.sheetUrl = h.get('sheet'); state.sheetCode = h.get('code'); save(); setTimeout(() => toast('Lisa\'s sheet is set up on this phone'), 600); }
+  // A link ending in #code=XXXX sets up Lisa's built-in sheet; #sheet=...&code=... a different one.
+  if(!h.get('code')) return;
+  const url = h.get('sheet');
+  if(!url || /^https:\/\/script\.google(usercontent)?\.com\//.test(url)){ if(url && url !== SHEET_URL) state.sheetUrl = url; state.sheetCode = h.get('code').trim(); save(); setTimeout(() => toast('Lisa\'s sheet is set up on this phone'), 600); }
   history.replaceState(null, '', location.pathname + location.search);
 })();
 onKey($('sendDay'), () => {
