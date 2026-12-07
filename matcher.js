@@ -96,6 +96,10 @@
 
     ct_tevar_cap: [12, 'TEVAR (Chest/Abd/Pelv)'],
     ct_tavr: [12, 'CT TAVR'],
+    // A CTA Chest and a CTA Abd/Pelv linked together (blue box) pay as a TAVR; the points follow
+    // whatever CT TAVR is set to.
+    cta_linked_pair: [12, 'CTA Chest + CTA Abd/Pelv linked (as TAVR)'],
+    cta_linked_part: [0, 'Linked CTA, counted with its pair'],
     cta_runoff: [12, 'CTA Runoff'],
 
     ct_colonography: [15, 'CT Virtual colonography'],
@@ -665,6 +669,9 @@
   function linkedKey(exam) {
     const u = normalize(exam);
     if (/BIOP|\bBX\b|ASPIR|\bFNA\b|LOC\s*WIRE|WIRE\s*LOC|LOCALIZ|STEREO/.test(u)) return null;
+    // A CTA Chest with the box is linked to a CTA Abd/Pelv, and the other way round: as a TAVR.
+    const k = classify(exam).key;
+    if (k === 'ct_pe' || k === 'cta_abd_pelv') return 'cta_linked_pair';
     const usBreast = /\bUS\b|ULTRASOUND|SONO/.test(u) && /BREAST/.test(u);
     if (usBreast) {
       if (/BILAT|BOTH|\bB\/?L\b|\bBI\b/.test(u)) return 'us_breast_linked_bi';

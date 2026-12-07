@@ -234,7 +234,7 @@ function load(){
 let state = load();
 function save(){ try{ localStorage.setItem(STORE_KEY, JSON.stringify(state)); }catch(e){ toast('Could not save on this device. Free some storage and try again.'); } }
 
-const pointsFor = (key) => (key in state.points) ? state.points[key] : (M.DEFAULT_POINTS[key] ? M.DEFAULT_POINTS[key][0] : 0);
+const pointsFor = (key) => key === 'cta_linked_pair' && !(key in state.points) ? pointsFor('ct_tavr') : (key in state.points) ? state.points[key] : (M.DEFAULT_POINTS[key] ? M.DEFAULT_POINTS[key][0] : 0);
 const labelFor = (key) => M.DEFAULT_POINTS[key] ? M.DEFAULT_POINTS[key][1] : 'Set by hand';
 const POINT_STEPS = [1,2,3,4,5,7,10,12,15,20,25];
 
@@ -1045,6 +1045,14 @@ function showReview(found, dates, photos){
     rows.push({ signed, id, repeat, force: false, photo: f.photo, linked: !!f.linked, choice, choiceMsg, day, signedDate: f.signedDate, exam: f.exam, accession: f.accession, akey: k, key, points, ask: c.ask || null, norm, remember: !(f.unreadable || f.partial || f.guessed), guessed: !!f.guessed, late, lateAsk, ageDays: f.ageDays });
   }
 
+  // Linked CTAs: if both halves of a pair show on the list (signed within 10 minutes of each
+  // other), the pair is paid once, on the first.
+  { const pairs = rows.filter(r => r.linked && r.key === 'cta_linked_pair' && r.signed);
+    const mins = (r) => { const [d, m] = String(r.signed).split(' '); return Date.parse(d) / 60000 + Number(m); };
+    const abd = (r) => M.classify(r.exam).key === 'cta_abd_pelv';
+    pairs.forEach(a => { if(a.key !== 'cta_linked_pair') return;
+      const b = pairs.find(x => x !== a && x.key === 'cta_linked_pair' && abd(x) !== abd(a) && Math.abs(mins(x) - mins(a)) <= 10);
+      if(b){ b.key = 'cta_linked_part'; b.points = 0; } }); }
   let workDate = current;
   { const counts = {}; let best = 0; rows.forEach(r => { if(r.day) counts[r.day] = (counts[r.day]||0) + 1; });
     for(const d in counts) if(counts[d] > best){ best = counts[d]; workDate = d; }
@@ -1127,7 +1135,7 @@ function showReview(found, dates, photos){
       t.append(ex, meta);
       if(r.ask && !isDup){ const why = document.createElement('div'); why.className = 'why'; why.textContent = r.ask; t.append(why); }
       if(r.choice && !isDup){ const why = document.createElement('div'); why.className = 'why'; why.textContent = r.choiceMsg; t.append(why); }
-      else if(r.linked && !isDup){ const why = document.createElement('div'); why.className = 'why'; why.style.color = 'var(--teal)'; why.textContent = 'Linked exam (blue box)'; t.append(why); }
+      else if(r.linked && !isDup){ const why = document.createElement('div'); why.className = 'why'; why.style.color = 'var(--teal)'; why.textContent = r.key === 'cta_linked_pair' ? 'Linked exam (blue box): CTA Chest + CTA Abd/Pelv, paid as a TAVR' : r.key === 'cta_linked_part' ? 'Linked exam (blue box): paid with its pair above' : 'Linked exam (blue box)'; t.append(why); }
       if(r.lateAsk && !isDup){
         const why = document.createElement('div'); why.className = 'why'; why.textContent = r.lateAsk.msg; t.append(why);
         const ls = document.createElement('select'); ls.className = 'ptsel'; ls.style.marginTop = '6px';
