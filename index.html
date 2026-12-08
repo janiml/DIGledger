@@ -639,6 +639,31 @@ function linkedAccessions(data, canvas){
   return found;
 }
 
+// How many degrees the rows of text slope (positive: down to the right). Letter strokes are found
+// on a small copy; for each candidate angle they're projected onto rows, and the angle whose rows
+// come out sharpest (most uneven) wins.
+function tiltOf(img){
+  const W0 = img.naturalWidth || img.width, H0 = img.naturalHeight || img.height;
+  const k = 900 / Math.max(W0, H0), w = Math.round(W0*k), h = Math.round(H0*k);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, w, h);
+  const p = g.getImageData(0, 0, w, h).data, gray = new Float32Array(w*h);
+  for(let i = 0, j = 0; j < gray.length; i += 4, j++) gray[j] = 0.299*p[i] + 0.587*p[i+1] + 0.114*p[i+2];
+  const xs = [], ys = [];
+  for(let y = 1; y < h - 1; y++) for(let x = 1; x < w - 1; x++){
+    const j = y*w + x; if(Math.abs(gray[j+1] - gray[j-1]) > 60){ xs.push(x - w/2); ys.push(y - h/2); } }
+  if(xs.length < 500) return 0;
+  const score = (deg) => {
+    const a = deg * Math.PI / 180, sn = Math.sin(a), cs = Math.cos(a), bins = new Float32Array(h * 2);
+    for(let i = 0; i < xs.length; i++){ const b = Math.round(ys[i]*cs - xs[i]*sn + h); if(b >= 0 && b < bins.length) bins[b]++; }
+    let t = 0; for(let i = 0; i < bins.length; i++) t += bins[i]*bins[i]; return t;
+  };
+  let best = 0, bs = -1;
+  for(let deg = -8; deg <= 8; deg += 0.5){ const v = score(deg); if(v > bs){ bs = v; best = deg; } }
+  for(let deg = best - 0.4; deg <= best + 0.4; deg += 0.1){ const v = score(deg); if(v > bs){ bs = v; best = deg; } }
+  return Math.round(best * 10) / 10;
+}
+
 function prepareImage(file){
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
@@ -653,8 +678,30 @@ function prepareImage(file){
       const c = document.createElement('canvas'); c.width = w; c.height = h;
       const g = c.getContext('2d', { willReadFrequently: true });
       g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+      // Level a tilted photo: rows of text that slope confuse the reader (it merges or drops rows
+      // and loses the times at the right end).
+      // A photo taken at an angle to the screen slopes differently at the top and the bottom, so the
+      // slope is measured in three bands and each row is levelled by the slope where it sits.
       g.drawImage(img, 0, 0, w, h);
       const d = g.getImageData(0,0,w,h), p = d.data, n = w*h;
+      const band = (k) => { const b = document.createElement('canvas'); b.width = w; b.height = Math.round(h/3);
+        b.getContext('2d').drawImage(c, 0, -Math.round(k*h/3)); return tiltOf(b); };
+      const tl = [band(0), band(1), band(2)];
+      // Straight line through the three: slope (degrees) at height y.
+      const slope = (tl[2] - tl[0]) / (2*h/3), mid = (tl[0] + tl[1] + tl[2]) / 3;
+      const angleAt = (y) => mid + slope * (y - h/2);
+      c.tilt = tl;
+      if(tl.some(t => Math.abs(t) >= 0.4)){
+        const src = new Uint8ClampedArray(p), cx = w/2;
+        for(let y = 0; y < h; y++){
+          const tn = Math.tan(angleAt(y) * Math.PI / 180);
+          for(let x = 0; x < w; x++){
+            let ys = Math.round(y + (x - cx) * tn); ys = ys < 0 ? 0 : ys >= h ? h - 1 : ys;
+            const o = (y*w + x) * 4, q = (ys*w + x) * 4;
+            p[o] = src[q]; p[o+1] = src[q+1]; p[o+2] = src[q+2];
+          }
+        }
+      }
       // Remember where the blue linked-exam boxes are before the color goes away.
       const blue = new Uint8Array(n);
       for(let i=0,j=0;i<p.length;i+=4,j++){ const r=p[i], gg=p[i+1], b=p[i+2]; if(b - r > 40 && b > gg && b > 110) blue[j] = 1; }
@@ -893,6 +940,15 @@ async function runScan(files){
         r.append(m);
       } else {
         st.textContent = parsed.rows.length + ' rows · ' + canvas.srcW + '×' + canvas.srcH;
+        // Signed times lost on many rows: almost always a photo taken at a steep angle, where the
+        // time column at the right end is too small to read. Times decide SOS and helper pay.
+        const noTime = parsed.rows.filter(x => x.signedTime == null && x.signedDate).length;
+        if(noTime >= 4 && noTime >= parsed.rows.length * 0.25){
+          r.classList.add('bad');
+          const m = document.createElement('div'); m.className = 'msg';
+          m.textContent = 'The signed time didn\'t read on ' + noTime + ' of ' + parsed.rows.length + ' rows. The photo is probably at an angle: retake it with the phone straight in front of the screen. Times decide SOS and helper pay; points are fine either way.';
+          r.append(m);
+        }
         photos.push({ name: files[i].name || ('Photo ' + (i+1)), n: parsed.rows.length, i, long: Math.max(canvas.srcW, canvas.srcH), w: canvas.srcW, h: canvas.srcH, kb: Math.round(files[i].size / 1024) });
         parsed.rows.forEach(x => { x.photo = i; found.push(x); });
         if(parsed.workDate) dates[parsed.workDate] = (dates[parsed.workDate]||0) + parsed.rows.length;
