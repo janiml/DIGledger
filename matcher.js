@@ -59,6 +59,7 @@
     mra_head: [5, 'MR Angio Head'],
     mrv_brain: [5, 'MR Venogram Brain (MRV)'],
     cta_head: [5, 'CT Angio Head'],
+    cta_neck: [5, 'CT Angio Neck'],
     mr_orbits_face_neck_wc: [5, 'MR Orbits/Face/Neck W/'],
     mr_orbits_face_neck_wwo: [7, 'MR Orbits/Face/Neck W/ and W/O'],
     mr_brain_wc: [5, 'MR Brain W/ contrast only'],
@@ -182,7 +183,8 @@
     if (has(u, /\bCTA\b/)) {
       if (has(u, /CHEST/) && has(u, /ABD|PELV/)) return { key: 'cta_cap' };
       if (has(u, /AORT/)) return { key: 'cta_aorta' };
-      if (has(u, /NECK/)) return { key: 'cta_head_neck' };
+      // Head and neck together is 10; the neck alone is 5.
+      if (has(u, /NECK/)) return { key: has(u, /HEAD|BRAIN|STROKE|\bCOW\b|WILLIS/) ? 'cta_head_neck' : 'cta_neck' };
       // Stroke CTA ("CT STROKE ANGIO") is the head and neck angiogram.
       if (has(u, /STROKE/)) return { key: 'cta_head_neck' };
       if (has(u, /HEAD|BRAIN|\bCOW\b|WILLIS/) && !has(u, /VENO/)) return { key: 'cta_head' };
