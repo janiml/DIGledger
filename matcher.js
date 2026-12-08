@@ -512,7 +512,10 @@
       if (!used.has(i + 1)) { const more = continuation(lines[i + 1]); if (more) exam += ' ' + more; }
       // Dates for this row: on the same line after the accession, or on the line below it
       // (the worklist shows the exam date and time under the accession number).
-      const nextLine = lines[i + 1] && !ACCESSION.test(lines[i + 1].toUpperCase()) ? lines[i + 1] : '';
+      // A blank or smudged line can sit between the row's first line and its date line: look past it.
+      const junk = (l) => l != null && !/\d/.test(l) && l.replace(/[^A-Za-z]/g, '').length < 12;
+      const lineOk = (k) => lines[k] != null && !ACCESSION.test(lines[k].toUpperCase());
+      const nextLine = !lineOk(i + 1) ? '' : junk(lines[i + 1]) && lineOk(i + 2) ? lines[i + 1] + '  ' + lines[i + 2] : lines[i + 1];
       // The status column says "Addendum" when the report was amended (e.g. pathology results).
       const addendum = /ADDEN/i.test(line.slice(acc.index + acc[0].length) + ' ' + nextLine);
       // A row spans two lines: the exam date sits under the accession, and some layouts also show
@@ -523,16 +526,28 @@
       // is the exam date. Put them in that order whatever their times say.
       const s1 = stampsIn(line.slice(acc.index + acc[0].length)), s2 = stampsIn(nextLine);
       if (s1.length === 1 && s2.length === 1 && (s2[0].d === '?' || s1[0].d === '?' || s2[0].d <= s1[0].d)) stamps = [s2[0], s1[0]];
-      let examDate = null, signedDate = null, signedTime = null, oneDate = false;
+      let examDate = null, signedDate = null, signedTime = null, oneDate = false, halfTime = null;
       if (stamps.length > 1) {
         // Both dates on the row: the earlier is the exam, the later is when it was signed.
         examDate = stamps[0].d; signedDate = stamps[stamps.length - 1].d; signedTime = stamps[stamps.length - 1].t;
         // "11/9/2026 1:23" with its "pm" wrapped onto the line below: find the loose am/pm.
         const last = stamps[stamps.length - 1];
+        // The am/pm, or the whole time, can wrap further down past a smudged line: look one more
+        // line down too (never into the next row, which starts with its own accession).
+        const third = lines[i + 2] && !ACCESSION.test(lines[i + 2].toUpperCase()) ? lines[i + 2] : '';
+        const wide = around + '  ' + third;
+        // A narrow Job State column puts the signed date on one line and its time ("9:15 am") on the
+        // line below, beside the exam's own date and time. Take the last time there that has no date.
+        if (signedTime == null) {
+          const lone = [...fixDates(nextLine + '  ' + third).replace(DATE_TIME, '  ').matchAll(/(?:^|[^\d\/:])(\d{1,2})[:.](\d{2})\s*([AaPp])\.?\s*[Mm]?\b/g)]
+            .filter(m => Number(m[1]) >= 1 && Number(m[1]) <= 12 && Number(m[2]) < 60);
+          const m = lone[lone.length - 1];
+          if (m) { last.marked = true; signedTime = (Number(m[1]) % 12 + (/p/i.test(m[3]) ? 12 : 0)) * 60 + Number(m[2]); }
+        }
         if (!last.marked && signedTime != null) {
-          const loose = around.toUpperCase().replace(/\d{1,2}[:.]\d{2}\s*[AP]\.?M\b/g, ' ').match(/(?:^|\s)([AP])\.?M(?=\s|$)/);
+          const loose = wide.toUpperCase().replace(/\d{1,2}[:.]\d{2}\s*[AP]\.?M\b/g, ' ').match(/(?:^|\s)([AP])\.?M(?=\s|$)/);
           if (loose) { let hh = Math.floor(signedTime / 60) % 12; if (loose[1] === 'P') hh += 12; signedTime = hh * 60 + signedTime % 60; }
-          else signedTime = null;
+          else { halfTime = (Math.floor(signedTime / 60) % 12) * 60 + signedTime % 60; signedTime = null; }
         }
       } else if (stamps.length === 1) {
         // One date on the row is the exam date; the list's date filter is the day it was signed.
@@ -541,8 +556,23 @@
         oneDate = !listDate;
       } else signedDate = listDate;
       const ageDays = examDate && signedDate && examDate !== '?' && signedDate !== '?' ? daysBetween(examDate, signedDate) : null;
-      rows.push({ noAcc, unreadable, partial, oneDate, exam, accession: noAcc ? '' : cleanAccession(acc[0]), examDate, signedDate, signedTime, ageDays, addendum });
+      rows.push({ noAcc, unreadable, partial, oneDate, exam, accession: noAcc ? '' : cleanAccession(acc[0]), examDate, signedDate, signedTime, ageDays, addendum, halfTime });
     }
+    // The list is newest first, so the rows around a row bound its signed time. A time read without
+    // its am/pm takes the one that fits between them; a time not read at all, between two rows
+    // signed within 20 minutes of each other on the same day, takes the earlier one's (timeGuess).
+    const near = (i, step) => { for (let j = i + step; j >= 0 && j < rows.length; j += step) {
+      if (rows[j].signedDate !== rows[i].signedDate) return null; if (rows[j].signedTime != null) return rows[j].signedTime; } return null; };
+    rows.forEach((r, i) => {
+      if (r.signedTime != null || !r.signedDate || r.signedDate === '?' || r.oneDate) return;
+      const hi = near(i, -1), lo = near(i, 1);
+      if (r.halfTime != null) {
+        const fit = [r.halfTime, r.halfTime + 720].filter(t => (hi == null || t <= hi) && (lo == null || t >= lo));
+        // Both fit (a row at the end of the page): the one nearer its neighbour.
+        const gap = (t) => Math.min(hi == null ? 1e9 : hi - t, lo == null ? 1e9 : t - lo);
+        if (fit.length && (hi != null || lo != null)) r.signedTime = fit.sort((a, b) => gap(a) - gap(b))[0];
+      } else if (hi != null && lo != null && hi >= lo && hi - lo <= 20) { r.signedTime = lo; r.timeGuess = true; }
+    });
     // A row where the signed date wasn't read has only its exam date. When the other rows on the
     // photo show when they were signed, this one was signed then too, not on its exam date.
     // Blurry dates ('?') borrow from the rest of the photo: the list's date filter, or the date
