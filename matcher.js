@@ -19,7 +19,8 @@
     xray_bilat: [2, 'Xray bilateral'],
     ct_head: [2, 'CT Head'],
     us_body: [2, 'US Body'],
-    us_breast: [2, 'US Breast'],
+    us_breast: [2, 'US Breast one side'],
+    us_breast_bi: [4, 'US Breast both sides'],
     us_breast_linked_uni: [12, 'US Breast one side + linked diag mammo'],
     us_breast_linked_bi: [14, 'US Breast both sides + linked diag mammo'],
     nm_general: [2, 'Nuc Med'],
@@ -258,7 +259,7 @@
 
     // US
     if (has(u, US)) {
-      if (has(u, /BREAST/)) return { key: 'us_breast' };
+      if (has(u, /BREAST/)) return { key: /BILAT|BOTH|\bB\/?L\b|\bBI\b/.test(u) ? 'us_breast_bi' : 'us_breast' };
       if (has(u, /\bOB\b|PREG|FETAL|NUCHAL|\bBPP\b|GESTAT/)) return { key: 'us_ob' };
       if (has(u, /THYROID|PARATHY|NECK/)) return { key: 'us_thyroid' };
       if (has(u, /SCROT|TESTI/)) return { key: 'us_scrotum' };
@@ -678,10 +679,9 @@
       if (/LEFT|RIGHT|\bLT\b|\bRT\b|UNILAT|\bUNI\b/.test(u)) return 'us_breast_linked_uni';
       return 'ask';
     }
-    // A diagnostic mammogram with the box carries a linked ultrasound. A unilateral (or one-side)
-    // diagnostic goes with a one-side ultrasound: 12. Otherwise the ultrasound's side isn't on the
-    // list, so ask.
-    if (classify(exam).key === 'mammo_diagnostic') return /UNILAT|\bUNI\b|LEFT|RIGHT|\bLT\b|\bRT\b/.test(u) && !/BILAT|BOTH/.test(u) ? 'us_breast_linked_uni' : 'ask';
+    // A diagnostic mammogram with the box carries a linked ultrasound, most likely of one side:
+    // 10 + 2 = 12. (The reader can change it on the review screen.)
+    if (classify(exam).key === 'mammo_diagnostic') return 'us_breast_linked_uni';
     return null;
   }
 
