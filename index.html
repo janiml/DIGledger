@@ -74,6 +74,7 @@ button{cursor:pointer}
 .actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 #camBtn{grid-column:1/-1}
 #sosBtn.on{background:#c0392b;color:#fff;border-color:#c0392b}
+#officeBtn.on{background:#6b4fbb;color:#fff;border-color:#6b4fbb}
 #helperBtn.on{background:var(--teal);color:#fff;border-color:var(--teal)}
 .shot{display:block;max-width:100%;max-height:38vh;margin:0 auto 12px;border-radius:10px;border:1px solid var(--line)}
 .shot-ok{color:var(--teal)}
@@ -196,6 +197,7 @@ h2{font-family:var(--mono);font-size:11.5px;letter-spacing:.12em;text-transform:
     <button class="btn btn-quiet" id="manualBtn">By hand</button>
     <button class="btn btn-quiet" id="sosBtn">SOS mode</button>
     <button class="btn btn-quiet" id="helperBtn">Helper 6-9</button>
+    <button class="btn btn-quiet" id="officeBtn" style="grid-column:1/-1">Office PF / US</button>
     <input type="file" id="camInput" accept="image/*" capture="environment" hidden>
   </div>
   <p class="hint" id="helperWho" hidden></p>
@@ -253,7 +255,8 @@ function prettyDay(s){
 }
 const dayRows = (d) => state.days[d] || [];
 // An exam's points plus its late bonus (exam waited LATE_DAYS+ days before it was read).
-const entryPts = (r) => (r.points||0) + (r.late ? M.LATE_BONUS : 0);
+// Office PF / US exams don't get the late point.
+const entryPts = (r) => (r.points||0) + (r.late && !officeKind(r) ? M.LATE_BONUS : 0);
 const isSpineCt = (r) => M.SPINE_CT_KEYS.includes(r.key);
 const spineCount = (d) => dayRows(d).filter(isSpineCt).length;
 const hardwareOn = (d) => Math.min(state.hardware[d] || 0, spineCount(d));
@@ -285,6 +288,21 @@ const isSos = (d, signed) => {
 const sosTimes = (d) => sosList().filter(x => { const a = new Date(x.s); const k = a.getFullYear() + '-' + String(a.getMonth()+1).padStart(2,'0') + '-' + String(a.getDate()).padStart(2,'0');
   return k === d || k === S.addDays(d, 1) && a.getHours() < 6; });
 const clockOf = (ms) => clockText(new Date(ms).getHours() * 60 + new Date(ms).getMinutes());
+// ---------- Office PF / US: days off, switched on and off like SOS ----------
+// X-rays signed while it's on pay a flat $7 each, ultrasound points $5, no late point.
+const officeList = () => state.office || (state.office = []);
+const officeActive = () => officeList().find(x => !x.e) || null;
+const OFFICE_XRAY_KEYS = ['xray', 'xray_bilat', 'xray_bone_survey'];
+function officeKind(r){
+  if(!r || !r.signed || !state.office || !state.office.length) return null;
+  const m = String(r.signed).split(' ')[1]; if(m == null || m === '') return null;
+  const t = signedMs(r.signed);
+  if(!officeList().some(x => t >= x.s - 60000 && t <= (x.e || Date.now()) + 60000)) return null;
+  if(OFFICE_XRAY_KEYS.includes(r.key)) return 'xray';
+  if(/^us_/.test(r.key || '')) return 'us';
+  return null;
+}
+const officeTimes = (d) => officeList().filter(x => localDay(x.s) === d);
 // ---------- helper shift: 6-9 pm weekends and holidays, $5 a point, marked with one tap for the day ----------
 const helperOn = (d) => !!(state.helperDays && state.helperDays[d]);
 // Who signed up, from the Helpers tab of Lisa's sheet: { 'YYYY-MM-DD': 'First Last' or '' for nobody }.
@@ -313,7 +331,8 @@ const helperWhoText = (d) => {
 const dayMoney = (d) => {
   const sc = state.schedule; if(!sc || !sc.name || !(sc.span && sc.span[d])) return null;
   const tg = targetOn(d);
-  const items = dayRows(d).map(r => ({ pts: entryPts(r), signed: r.signed || null, sos: isSos(d, r.signed), helper: isHelper(d, r.signed) }));
+  const items = dayRows(d).map(r => { const office = tg ? null : officeKind(r);
+    return { pts: entryPts(r), signed: r.signed || null, sos: isSos(d, r.signed), helper: !office && isHelper(d, r.signed), office }; });
   if(hardwareOn(d)) items.push({ pts: hardwareOn(d) * M.HARDWARE_BONUS, signed: null });
   return S.dayPay(items, tg ? tg.target : null, tg ? S.readingShift(shiftsOn(d), state.targets) : null, d, tg ? S.capFor(d, shiftsOn(d)) : null);
 };
@@ -430,6 +449,8 @@ function renderSos(){
   b.textContent = on ? 'SOS on · ' + clockOf(on.s) : 'SOS mode';
   const h = $('helperBtn'), hon = helperOn(current);
   h.classList.toggle('on', hon); h.textContent = hon ? 'Helper 6-9 ✓' : 'Helper 6-9';
+  const o = $('officeBtn'), oon = officeActive();
+  o.classList.toggle('on', !!oon); o.textContent = oon ? 'Office PF / US on · ' + clockOf(oon.s) : 'Office PF / US';
   const w = $('helperWho'), wt = helperWhoText(current);
   w.hidden = !wt; w.textContent = wt;
 }
@@ -448,7 +469,7 @@ function renderGoal(){
     if(shifts.length) left.append(' · ' + shifts.map(titleCase).join(' · '));
     right.textContent = money(S.OFF_RATE) + ' per point';
     const st = document.createElement('div'); st.className = 'g-row'; st.style.marginTop = '7px';
-    const s1 = document.createElement('span'); s1.className = 'g-status'; s1.textContent = pts ? pts + ' pts · ' + money(pay.dollars) + (pay.helper ? ' (helper ' + pay.helper + ' at ' + money(S.HELPER_RATE) + ')' : '') : 'Extra work today earns ' + money(S.OFF_RATE) + ' a point';
+    const s1 = document.createElement('span'); s1.className = 'g-status'; s1.textContent = pts ? pts + ' pts · ' + money(pay.dollars) + (pay.helper ? ' (helper ' + pay.helper + ' at ' + money(S.HELPER_RATE) + ')' : '') + (pay.officeXray || pay.officeUs ? ' (office: ' + pay.officeXray + ' X-rays at ' + money(S.OFFICE_XRAY) + ', ' + pay.officeUs + ' US pts at ' + money(S.OFFICE_US_RATE) + ')' : '') : 'Extra work today earns ' + money(S.OFF_RATE) + ' a point';
     st.append(s1); g.append(st); if(pts) g.classList.add('hit'); return;
   }
   if(!tg){
@@ -500,6 +521,42 @@ $('helperBtn').onclick = () => {
   go.onclick = () => { state.helperDays = state.helperDays || {}; if(on) delete state.helperDays[d]; else state.helperDays[d] = true; save(); closeSheet(); render(); toast(on ? 'Helper removed for ' + prettyDay(d) : 'Helper 6-9 on for ' + prettyDay(d)); };
   sheet.querySelector('#hpCancel').onclick = closeSheet;
 };
+$('officeBtn').onclick = () => {
+  if(typeof S.OFFICE_XRAY !== 'number') return toast('The app is still updating. Close it completely and open it again.');
+  try{ openOffice(); }catch(e){ toast('Office PF / US could not open: ' + (e && e.message || e)); }
+};
+function openOffice(){
+  const on = officeActive(), now = Date.now(), d = localDay(now), tg = targetOn(d), pay = dayMoney(d);
+  if(!on && tg) return toast('Office PF / US is for days off. You have a shift today (' + titleCase(tg.assignment) + ').');
+  const sheet = openSheet();
+  sheet.innerHTML = '<h3>' + (on ? 'Office PF / US on since ' + clockOf(on.s) : 'Office PF / US') + '</h3><div class="sub" id="ofTxt"></div>' +
+    (pay && (pay.officeXray || pay.officeUs) ? '<div class="shot-ok" style="font-size:14px" id="ofSoFar"></div>' : '') +
+    '<div class="list" id="ofList"></div>' +
+    '<details><summary style="cursor:pointer;color:var(--teal);font-weight:600">Add a time you forgot to start</summary><div style="display:grid;gap:8px;margin-top:10px"><label class="field"><span>Started</span><input type="datetime-local" id="ofFrom"></label><label class="field"><span>Ended</span><input type="datetime-local" id="ofTo"></label><button class="btn btn-quiet" id="ofAdd">Add this time</button></div></details>' +
+    '<div class="sheet-actions"><button class="btn btn-quiet" id="ofCancel">Close</button><button class="btn btn-primary" id="ofGo">' + (on ? 'End now' : 'Start now') + '</button></div>';
+  sheet.querySelector('#ofTxt').textContent = 'For days off. While it\'s on, each X-ray you sign pays a flat ' + money(S.OFFICE_XRAY) + ' and ultrasound points pay ' + money(S.OFFICE_US_RATE) + ' each. Neither gets the late point. Anything else you read pays the usual ' + money(S.OFF_RATE) + ' a point.';
+  const sf = sheet.querySelector('#ofSoFar');
+  if(sf) sf.textContent = 'So far today: ' + pay.officeXray + ' X-rays = ' + money(pay.officeXray * S.OFFICE_XRAY) + ' · ' + pay.officeUs + ' US pts = ' + money(pay.officeUs * S.OFFICE_US_RATE);
+  const list = sheet.querySelector('#ofList');
+  officeTimes(d).forEach(x => { const el = document.createElement('div'); el.className = 'item';
+    const t = document.createElement('span'); t.className = 'ex'; t.textContent = 'Office ' + clockOf(x.s) + ' – ' + (x.e ? clockOf(x.e) : 'now');
+    const del = document.createElement('button'); del.textContent = 'Remove'; del.style.cssText = 'background:none;border:none;color:var(--muted)';
+    del.onclick = () => { state.office = officeList().filter(y => y !== x); save(); closeSheet(); render(); };
+    el.append(t, del); list.append(el); });
+  sheet.querySelector('#ofFrom').value = toLocalInput(now - 2 * 3600000); sheet.querySelector('#ofTo').value = toLocalInput(now);
+  sheet.querySelector('#ofAdd').onclick = () => {
+    const a = Date.parse(sheet.querySelector('#ofFrom').value), b = Date.parse(sheet.querySelector('#ofTo').value);
+    if(!(a < b)) return toast('The end has to be after the start.');
+    if(targetOn(localDay(a))) return toast('That day is a shift day on your schedule. Office PF / US is for days off.');
+    officeList().push({ s: a, e: b }); save(); closeSheet(); render(); toast('Office PF / US ' + clockOf(a) + ' – ' + clockOf(b) + ' added');
+  };
+  sheet.querySelector('#ofGo').onclick = () => {
+    if(on){ on.e = Date.now(); toast('Office PF / US ended at ' + clockOf(on.e)); }
+    else { officeList().push({ s: Date.now(), e: null }); toast('Office PF / US started. X-rays and ultrasounds you sign from now pay the office rates.'); }
+    save(); closeSheet(); render();
+  };
+  sheet.querySelector('#ofCancel').onclick = closeSheet;
+}
 $('sosBtn').onclick = () => {
   // A half-finished update (new page, older helper file) would make this fail silently.
   if(typeof S.sosHours !== 'function'){ toast('The app is still updating. Close it completely and open it again.'); return; }
@@ -1338,12 +1395,15 @@ function checkerReport(d){
   lines.push('Schedule: ' + (shifts || 'not on the schedule') + (tg ? ' · target ' + tg.target : ' · day off'));
   lines.push('Exams: ' + dayRows(d).length + ' · points: ' + total + (tg ? ' (' + (total - tg.target >= 0 ? '+' : '') + (total - tg.target) + ' vs target)' : ''));
   if(money){
-    const hp = money.helper || 0, restDollars = money.dollars - hp * S.HELPER_RATE;
+    const hp = money.helper || 0, restDollars = money.dollars - hp * S.HELPER_RATE - (money.officeXray || 0) * S.OFFICE_XRAY - (money.officeUs || 0) * S.OFFICE_US_RATE;
     if(money.off) lines.push('Day off: ' + money.paid + ' pts at $' + S.OFF_RATE + ' = $' + restDollars);
     else lines.push('Bonus: ' + money.paid + ' pts over target at $' + S.BONUS_PER_POINT + (money.sos ? ' + ' + money.sos + ' SOS pts at $' + S.OFF_RATE : '') + ' = $' + restDollars + (money.past ? ' · ' + money.past + ' pts over the cap of ' + money.cap + ', not paid' : ''));
   }
-  const late = dayRows(d).filter(r => r.late).length;
+  const late = dayRows(d).filter(r => r.late && !officeKind(r)).length;
   const sosT = sosTimes(d).map(x => clockOf(x.s) + '–' + (x.e ? clockOf(x.e) : 'now')).join(', ');
+  const offT = officeTimes(d).map(x => clockOf(x.s) + '–' + (x.e ? clockOf(x.e) : 'now')).join(', ');
+  if(money && (money.officeXray || money.officeUs)) lines.push('Office PF / US (' + offT + '): ' + money.officeXray + ' X-rays at $' + S.OFFICE_XRAY + ' = $' + money.officeXray * S.OFFICE_XRAY + ' · ' + money.officeUs + ' US pts at $' + S.OFFICE_US_RATE + ' = $' + money.officeUs * S.OFFICE_US_RATE + ' (no late point) · day total $' + money.dollars);
+  else if(offT) lines.push('Office PF / US: ' + offT + ' · no X-rays or ultrasounds signed in that time');
   if(money && money.helper) lines.push('Helper 6–9 PM: ' + money.helper + ' pts at $' + S.HELPER_RATE + ' = $' + money.helper * S.HELPER_RATE + ' (sign-up fee not included) · day total $' + money.dollars);
   else if(helperOn(d)) lines.push('Helper 6–9 PM: signed up, no points signed 6–9 PM yet');
   if(sosT) lines.push('SOS help: ' + sosT + (money && money.sos ? ' · ' + money.sos + ' pts at $' + S.OFF_RATE + (money.off ? '' : ' (past ' + S.SOS_UNLOCK + ' over target, on top of the cap)') : money && !money.off ? ' · no SOS points past ' + S.SOS_UNLOCK + ' over target' : ''));
@@ -1358,17 +1418,18 @@ function checkerReport(d){
   lines.push('Each exam (time signed · category · points):');
   rows.forEach(r => {
     const t = r.signed ? (r.signed.split(' ')[0] !== d ? prettyDay(r.signed.split(' ')[0]).slice(0, 3) + ' ' : '') + clockText(Number(r.signed.split(' ')[1])) : 'time not read';
-    lines.push('  ' + t + ' · ' + cat(r) + ' · ' + entryPts(r) + (r.late ? ' (incl. late +' + M.LATE_BONUS + ')' : '') + (r.source === 'manual' ? ' · added by hand' : '') + (isHelper(d, r.signed) ? ' · helper' : isSos(d, r.signed) ? ' · SOS' : ''));
+    lines.push('  ' + t + ' · ' + cat(r) + ' · ' + entryPts(r) + (r.late && !officeKind(r) ? ' (incl. late +' + M.LATE_BONUS + ')' : '') + (r.source === 'manual' ? ' · added by hand' : '') + (officeKind(r) && !tg ? ' · office ' + (officeKind(r) === 'xray' ? '$' + S.OFFICE_XRAY : 'US') : isHelper(d, r.signed) ? ' · helper' : isSos(d, r.signed) ? ' · SOS' : ''));
   });
   lines.push('');
   lines.push('No patient names or accession numbers are included. Sent from DIG Ledger.');
-  const csv = [['date','reader','time_signed','category','points','late','source','sos','helper'].join(',')].concat(rows.map(r => [d, who, r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', cat(r), entryPts(r), r.late ? 'yes' : '', r.source || '', isSos(d, r.signed) && !isHelper(d, r.signed) ? 'yes' : '', isHelper(d, r.signed) ? 'yes' : ''].map(csvCell).join(',')));
+  const csv = [['date','reader','time_signed','category','points','late','source','sos','helper','office'].join(',')].concat(rows.map(r => [d, who, r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', cat(r), entryPts(r), r.late && !officeKind(r) ? 'yes' : '', r.source || '', isSos(d, r.signed) && !isHelper(d, r.signed) ? 'yes' : '', isHelper(d, r.signed) ? 'yes' : '', !tg && officeKind(r) ? officeKind(r) : ''].map(csvCell).join(',')));
   if(hardwareOn(d)) csv.push([d, who, '', 'Spine CT hardware x' + hardwareOn(d), hardwareOn(d) * M.HARDWARE_BONUS, '', 'manual'].map(csvCell).join(','));
   // The same day, as data for Lisa's Google Sheet.
   const payload = { who, day: d, summary: { shift: shifts, target: tg ? tg.target : null, exams: dayRows(d).length, points: total,
       over: tg ? total - tg.target : 0, paidPts: money && !money.off ? money.paid : 0, offPts: money && money.off ? money.paid : 0, past: money && !money.off ? money.past : 0,
-      dollars: money ? money.dollars : 0, late, hardware: hardwareOn(d), sosPts: money ? money.sos || 0 : 0, sosTimes: sosT, helperPts: money ? money.helper || 0 : 0 },
-    rows: rows.map(r => ({ time: r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', category: cat(r), points: entryPts(r), late: !!r.late, source: r.source || '', sos: isSos(d, r.signed), helper: isHelper(d, r.signed) })) };
+      dollars: money ? money.dollars : 0, late, hardware: hardwareOn(d), sosPts: money ? money.sos || 0 : 0, sosTimes: sosT, helperPts: money ? money.helper || 0 : 0,
+      officeXrays: money ? money.officeXray || 0 : 0, officeUsPts: money ? money.officeUs || 0 : 0, officeTimes: offT },
+    rows: rows.map(r => ({ time: r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', category: cat(r), points: entryPts(r), late: !!r.late && !officeKind(r), source: r.source || '', sos: isSos(d, r.signed), helper: isHelper(d, r.signed), office: !tg && officeKind(r) ? officeKind(r) : '' })) };
   if(hardwareOn(d)) payload.rows.push({ time: '', category: 'Spine CT hardware x' + hardwareOn(d), points: hardwareOn(d) * M.HARDWARE_BONUS, late: false, source: 'manual' });
   return { subject: 'DIG productivity: ' + who + ', ' + d + ' · ' + total + ' pts', text: lines.join('\n'), csv: csv.join('\n') + '\n', who, payload };
 }

@@ -16,8 +16,8 @@
  */
 
 const DAYS_HEAD = ['Date', 'Month', 'Radiologist', 'Shift', 'Target', 'Exams', 'Points', 'Over target',
-  'Paid pts over target', 'Off-day pts', 'SOS pts at $10', 'SOS times', 'Over cap (not paid)', 'Bonus $', 'Late reads', 'Hardware', 'Sent', 'Helper pts at $5'];
-const EXAM_HEAD = ['Date', 'Time signed', 'Category', 'Points', 'Late', 'SOS', 'How added', 'Sent', 'Helper'];
+  'Paid pts over target', 'Off-day pts', 'SOS pts at $10', 'SOS times', 'Over cap (not paid)', 'Bonus $', 'Late reads', 'Hardware', 'Sent', 'Helper pts at $5', 'Office X-rays at $7', 'Office US pts at $5'];
+const EXAM_HEAD = ['Date', 'Time signed', 'Category', 'Points', 'Late', 'SOS', 'How added', 'Sent', 'Helper', 'Office'];
 
 function doPost(e) {
   try {
@@ -86,18 +86,18 @@ function save(ss, who, day, d) {
   days.getRange('A:B').setNumberFormat('@');
   dropDay(days, day, 3, who);
   days.appendRow([day, day.slice(0, 7), who, s.shift || '', s.target == null ? 'off' : s.target, s.exams || 0, s.points || 0,
-    s.target == null ? '' : s.over || 0, s.paidPts || 0, s.offPts || 0, s.sosPts || 0, s.sosTimes || '', s.past || 0, s.dollars || 0, s.late || 0, s.hardware || 0, now, s.helperPts || 0]);
+    s.target == null ? '' : s.over || 0, s.paidPts || 0, s.offPts || 0, s.sosPts || 0, s.sosTimes || '', s.past || 0, s.dollars || 0, s.late || 0, s.hardware || 0, now, s.helperPts || 0, s.officeXrays || 0, s.officeUsPts || 0]);
   const last = days.getLastRow();
   if (last > 2) days.getRange(2, 1, last - 1, DAYS_HEAD.length).sort([{ column: 1, ascending: false }, { column: 3, ascending: true }]);
 
   const ex = tab(ss, who, EXAM_HEAD);
   ex.getRange('A:A').setNumberFormat('@');
   dropDay(ex, day);
-  const rows = (d.rows || []).map(r => [day, r.time || '', r.category || '', Number(r.points) || 0, r.late ? 'yes' : '', r.sos ? 'yes' : '', r.source || '', now, r.helper ? 'yes' : '']);
+  const rows = (d.rows || []).map(r => [day, r.time || '', r.category || '', Number(r.points) || 0, r.late ? 'yes' : '', r.sos ? 'yes' : '', r.source || '', now, r.helper ? 'yes' : '', r.office === 'xray' ? 'X-ray $7' : r.office === 'us' ? 'US $5/pt' : '']);
   if (rows.length) ex.getRange(ex.getLastRow() + 1, 1, rows.length, EXAM_HEAD.length).setValues(rows);
 
   const m = ss.getSheetByName('Months') || ss.insertSheet('Months');
-  m.getRange('A1').setFormula('=QUERY(Days!A:R,"select B, C, count(A), sum(F), sum(G), sum(I), sum(J), sum(K), sum(R), sum(M), sum(N), sum(O) where B is not null group by B, C order by B desc, C label count(A) \'Days\', sum(F) \'Exams\', sum(G) \'Points\', sum(I) \'Paid pts over target\', sum(J) \'Off-day pts\', sum(K) \'SOS pts\', sum(R) \'Helper pts\', sum(M) \'Over cap\', sum(N) \'Bonus $\', sum(O) \'Late reads\'",1)');
+  m.getRange('A1').setFormula('=QUERY(Days!A:T,"select B, C, count(A), sum(F), sum(G), sum(I), sum(J), sum(K), sum(R), sum(S), sum(T), sum(M), sum(N), sum(O) where B is not null group by B, C order by B desc, C label count(A) \'Days\', sum(F) \'Exams\', sum(G) \'Points\', sum(I) \'Paid pts over target\', sum(J) \'Off-day pts\', sum(K) \'SOS pts\', sum(R) \'Helper pts\', sum(S) \'Office X-rays\', sum(T) \'Office US pts\', sum(M) \'Over cap\', sum(N) \'Bonus $\', sum(O) \'Late reads\'",1)');
   m.setFrozenRows(1);
 
 }

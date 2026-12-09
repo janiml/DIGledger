@@ -15,6 +15,10 @@
   // paid outside the app). Every point signed in those hours pays HELPER_RATE, kept apart from
   // the rest of the day: it doesn't count toward the target, the cap, the off-day rate or SOS.
   const HELPER_RATE = 5, HELPER_FROM = 18 * 60, HELPER_TO = 21 * 60;
+  // Office PF / US, on a day off, for exams signed while it's switched on: each X-ray pays a flat
+  // OFFICE_XRAY, ultrasound points pay OFFICE_US_RATE, neither gets the late point. Other exams in
+  // that window pay the usual off-day rate.
+  const OFFICE_XRAY = 7, OFFICE_US_RATE = 5;
 
   // Minimal CSV reader that handles quoted fields.
   function parseCsv(text) {
@@ -169,6 +173,14 @@
   // Off days: every point pays OFF_RATE (no cap in the app; the group checks the day's limit).
   function dayPay(items, target, shift, day, cap) {
     items = items || [];
+    // Office PF / US (days off only): taken out first and paid on its own.
+    if (target == null && items.some(it => it.office)) {
+      const xr = items.filter(it => it.office === 'xray'), us = items.filter(it => it.office === 'us');
+      const officeXray = xr.length, officeXrayPts = xr.reduce((s, it) => s + (it.pts || 0), 0), officeUs = us.reduce((s, it) => s + (it.pts || 0), 0);
+      const rest = dayPay(items.filter(it => !it.office), target, shift, day, cap);
+      return Object.assign(rest, { officeXray, officeUs, total: rest.total + officeXrayPts + officeUs,
+        dollars: rest.dollars + officeXray * OFFICE_XRAY + officeUs * OFFICE_US_RATE });
+    }
     const helper = items.reduce((s, it) => s + (it.helper ? it.pts || 0 : 0), 0);
     if (helper) {
       const rest = dayPay(items.filter(it => !it.helper), target, shift, day, cap);
@@ -209,7 +221,7 @@
     return minutes != null && minutes >= SOS_EVENING;
   }
 
-  const api = { dayPay, sosHours, SOS_UNLOCK, helperHours, isWeekend, HELPER_RATE, capFor, CAP_WEEKDAY, CAP_WEEKEND, OFF_RATE, HIDDEN_NAMES, isListed, shiftHours, readingShift, creditDay, addDays, parseCsv, parseSchedule, defaultTarget, dayTarget, bonus, BONUS_PER_POINT };
+  const api = { OFFICE_XRAY, OFFICE_US_RATE, dayPay, sosHours, SOS_UNLOCK, helperHours, isWeekend, HELPER_RATE, capFor, CAP_WEEKDAY, CAP_WEEKEND, OFF_RATE, HIDDEN_NAMES, isListed, shiftHours, readingShift, creditDay, addDays, parseCsv, parseSchedule, defaultTarget, dayTarget, bonus, BONUS_PER_POINT };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DIGSchedule = api;
 })(typeof window !== 'undefined' ? window : globalThis);
