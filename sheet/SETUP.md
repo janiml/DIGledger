@@ -51,20 +51,12 @@ No patient names and no accession numbers are ever sent.
 Use **Deploy → Manage deployments → edit (pencil) → Version: New version → Deploy**. This
 keeps the same web address, so the phones don't need updating.
 
-## The VRAD sheet (a second spreadsheet)
+## VRAD work
 
-VRAD work (ER/INPT, Free Rad, Office PF, Office US/CT/MR, Mammo, Back Up) goes to its own
-spreadsheet, apart from shift work. Set it up the same way as the first sheet:
+VRAD work (ER/INPT, Free Rad, Office PF, Office US/CT/MR, Mammo, Back Up) goes to this same
+sheet, in its own tabs: **VRAD Days** (one row per day per option), **VRAD Months**, and
+**VRAD <name>** (one row per exam). Nothing extra to set up: when `Code.gs` is updated, paste
+the new version over the old one, then **Deploy → Manage deployments → (pencil) Edit →
+Version: New version → Deploy**. The Web app URL stays the same and GROUP_CODE stays as it is.
 
-1. Make a new spreadsheet at sheets.new (for example, "DIG VRAD").
-2. **Extensions → Apps Script**, delete everything, and paste in all of `VradCode.gs`
-   from this folder (https://github.com/janiml/DIGledger/blob/main/sheet/VradCode.gs).
-   Save.
-3. Add the script property `GROUP_CODE` with the **same** group code as the first sheet.
-4. **Deploy → New deployment → Web app**, Execute as **Me**, access **Anyone**. Authorize.
-5. Copy its Web app URL.
-
-On each phone, open **Settings** and paste it into **VRAD sheet address**. Then, after VRAD
-work, tap **VRAD → Send VRAD work → Send to the VRAD sheet** (turning an option off also
-offers to send). It adds **VRAD Days** (one row per day per option), **VRAD Months**, and one
-tab per radiologist.
+On a phone, after VRAD work, tap **VRAD → Send VRAD work → Send to the VRAD sheet**.

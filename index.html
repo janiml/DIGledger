@@ -655,7 +655,7 @@ $('vradBtn').onclick = () => { try{ openVrad(); }catch(e){ toast('VRAD could not
 function openVrad(){
   const on = vradActive(), now = Date.now(), d = localDay(now), sosOn = sosActive();
   const sheet = openSheet();
-  sheet.innerHTML = '<h3>VRAD</h3><div class="sub">For work outside your shift: a day off, or before or after hours. Pick what you\'re doing, do the work, send it in, then turn it off. Only exams signed while it\'s on count, and each option is paid and sent to the VRAD sheet on its own, apart from your shift.</div>' +
+  sheet.innerHTML = '<h3>VRAD</h3><div class="sub">For work outside your shift: a day off, or before or after hours. Pick what you\'re doing, do the work, send it in, then turn it off. Only exams signed while it\'s on count, and each option is paid and sent on its own (to the sheet\'s VRAD tabs), apart from your shift.</div>' +
     '<div class="shot-ok" style="font-size:14px" id="vrNow" hidden></div>' +
     '<div class="vrad-opts" id="vrOpts"></div>' +
     '<div class="list" id="vrList"></div>' +
@@ -1487,7 +1487,7 @@ function checkerReport(d){
     const t = r.signed ? (r.signed.split(' ')[0] !== d ? prettyDay(r.signed.split(' ')[0]).slice(0, 3) + ' ' : '') + clockText(Number(r.signed.split(' ')[1])) : 'time not read';
     lines.push('  ' + t + ' · ' + cat(r) + ' · ' + entryPts(r) + (r.late && !officeKind(r) ? ' (incl. late +' + M.LATE_BONUS + ')' : '') + (r.source === 'manual' ? ' · added by hand' : '') + (officeKind(r) && !tg ? ' · office ' + (officeKind(r) === 'xray' ? '$' + S.OFFICE_XRAY : 'US') : isHelper(d, r.signed) ? ' · helper' : isSos(d, r.signed) ? ' · SOS' : ''));
   });
-  if(vradRows(d).length) lines.push('', 'VRAD work this day (' + vradRows(d).length + ' exams) is sent separately to the VRAD sheet.');
+  if(vradRows(d).length) lines.push('', 'VRAD work this day (' + vradRows(d).length + ' exams) is sent separately, to the VRAD tabs.');
   lines.push('');
   lines.push('No patient names or accession numbers are included. Sent from DIG Ledger.');
   const csv = [['date','reader','time_signed','category','points','late','source','sos','helper','office'].join(',')].concat(rows.map(r => [d, who, r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', cat(r), entryPts(r), r.late && !officeKind(r) ? 'yes' : '', r.source || '', isSos(d, r.signed) && !isHelper(d, r.signed) ? 'yes' : '', isHelper(d, r.signed) ? 'yes' : '', !tg && officeKind(r) ? officeKind(r) : ''].map(csvCell).join(',')));
@@ -1565,7 +1565,8 @@ onKey($('sendDay'), () => {
 });
 
 // ---------- sending VRAD work: its own report and its own sheet ----------
-const vradSheetUrl = () => state.vradSheetUrl || '';
+// Lisa's sheet takes VRAD work in its own tabs; a separate VRAD sheet can be set in Settings instead.
+const vradSheetUrl = () => state.vradSheetUrl || sheetUrl();
 function vradReport(d){
   const who = state.schedule && state.schedule.name ? state.schedule.name : 'Reader';
   const mins = (r) => r.signed ? Number(r.signed.split(' ')[1]) + (r.signed.split(' ')[0] > d ? 1440 : 0) : 1e9;
@@ -1581,7 +1582,7 @@ function vradReport(d){
   lines.push('', 'No patient names or accession numbers are included. Sent from DIG Ledger.');
   const csv = [['date','reader','option','time_signed','category','points','late','pay','source'].join(',')].concat(rows.map(r =>
     [d, who, vradBasket(r).label, r.signed ? time(r) : '', cat(r), entryPts(r), r.late && !vradFlat(r) ? 'yes' : '', vradDollars(r), r.source || ''].map(csvCell).join(',')));
-  const payload = { who, day: d, vrad: true,
+  const payload = { who, vday: d, vrad: true,
     options: pay.map(b => ({ option: b.o.label, times: times(b.o.k0), exams: b.n, points: b.pts, rate: b.o.rate, per: b.o.each || 'point', dollars: b.dollars })),
     rows: rows.map(r => ({ time: r.signed ? time(r) : '', option: vradBasket(r).label, category: cat(r), points: entryPts(r), late: !!r.late && !vradFlat(r), dollars: vradDollars(r), source: r.source || '' })) };
   return { subject: 'DIG VRAD: ' + who + ', ' + d + ' · $' + tot, text: lines.join('\n'), csv: csv.join('\n') + '\n', who, payload };
@@ -1589,7 +1590,8 @@ function vradReport(d){
 async function sendToVradSheet(payload){
   const res = await fetch(vradSheetUrl(), { method: 'POST', body: JSON.stringify(Object.assign({ code: state.sheetCode }, payload)) });
   let out = null; try{ out = await res.json(); }catch(e){}
-  if(!out) throw new Error('No answer from the VRAD sheet');
+  if(!out) throw new Error('No answer from the sheet');
+  if(!out.ok && out.error === 'bad') throw new Error('The sheet\'s script is older than VRAD. Paste the new Code.gs into it and deploy a new version (see SETUP.md).');
   if(!out.ok) throw new Error(out.error === 'nocode' ? 'The VRAD sheet has no group code saved yet (Apps Script → Project Settings → Script properties: GROUP_CODE).' : out.error === 'code' ? 'The VRAD sheet didn\'t accept the group code. Check it matches GROUP_CODE in its script properties.' : 'The VRAD sheet said: ' + out.error);
 }
 function openVradSend(d){
@@ -1598,14 +1600,14 @@ function openVradSend(d){
   const fname = 'dig-vrad-' + rep.who.replace(/\W+/g, '-') + '-' + d + '.csv';
   sheet.innerHTML = '<h3>Send VRAD work · ' + prettyDay(d) + '</h3><div style="font-size:13.5px"><b>This is exactly what gets sent.</b> No patient names or accession numbers. Your shift work is sent separately.</div>' +
     '<pre id="vsText" style="white-space:pre-wrap;font-size:12.5px;background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:10px;max-height:40vh;overflow:auto;margin:0"></pre>' +
-    (canSheet ? '<button class="btn btn-primary" id="vsSheet">Send to the VRAD sheet</button>' : '<div style="font-size:13px;color:var(--muted)">To send straight to the VRAD sheet, enter its address (and the group code) in Settings.</div>') +
+    (canSheet ? '<button class="btn btn-primary" id="vsSheet">Send to Lisa\'s sheet (VRAD tabs)</button>' : '<div style="font-size:13px;color:var(--muted)">To send straight to Lisa\'s sheet, enter the sheet group code in Settings.</div>') +
     '<div class="sheet-actions"><button class="btn btn-quiet" id="vsMail">Email text only</button><button class="btn ' + (canSheet ? 'btn-quiet' : 'btn-primary') + '" id="vsFile">Send file</button></div><div class="links"><button id="vsCancel">Cancel</button></div>';
   sheet.querySelector('#vsText').textContent = rep.text;
   const mark = () => { state.vradSent = state.vradSent || {}; state.vradSent[d] = Date.now(); save(); };
   if(canSheet) sheet.querySelector('#vsSheet').onclick = async (ev) => {
     const b = ev.currentTarget; b.disabled = true; b.textContent = 'Sending…';
-    try{ await sendToVradSheet(rep.payload); mark(); closeSheet(); render(); toast('Sent to the VRAD sheet. Sending this day again replaces it.'); }
-    catch(e){ b.disabled = false; b.textContent = 'Send to the VRAD sheet'; toast((e && e.message && !/fetch|network|load/i.test(e.message) ? e.message : 'Could not reach the VRAD sheet (no internet?).') + ' You can send the file instead.'); }
+    try{ await sendToVradSheet(rep.payload); mark(); closeSheet(); render(); toast('Sent to the VRAD tabs. Sending this day again replaces it.'); }
+    catch(e){ b.disabled = false; b.textContent = 'Send to Lisa\'s sheet (VRAD tabs)'; toast((e && e.message && !/fetch|network|load/i.test(e.message) ? e.message : 'Could not reach the VRAD sheet (no internet?).') + ' You can send the file instead.'); }
   };
   sheet.querySelector('#vsFile').onclick = () => {
     mark();
@@ -1710,7 +1712,7 @@ $('settingsBtn').onclick = () => {
       i.oninput = () => { set(i.value.trim()); save(); };
       i.onchange = () => { set(i.value.trim()); save(); }; l.append(t, i); h.parentNode.insertBefore(l, h); };
     field('Lisa\'s sheet address', sheetUrl(), v => { if(v && v !== SHEET_URL) state.sheetUrl = v; else delete state.sheetUrl; }, 'url');
-    field('VRAD sheet address', state.vradSheetUrl, v => { if(v) state.vradSheetUrl = v; else delete state.vradSheetUrl; }, 'url');
+    field('Separate VRAD sheet (optional)', state.vradSheetUrl, v => { if(v) state.vradSheetUrl = v; else delete state.vradSheetUrl; }, 'url');
     field('Sheet group code', state.sheetCode, v => { if(v) state.sheetCode = v; else delete state.sheetCode; }); }
   const pt = sheet.querySelector('#pt');
   Object.keys(M.DEFAULT_POINTS).sort((a,b)=>pointsFor(a)-pointsFor(b)).forEach(k => {

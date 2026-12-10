@@ -12,6 +12,11 @@
  * It also reads a "Helpers" tab, if there is one: paste the SignUpGenius helper-shift export
  * there (or type a date and a name on each row) and the app shows who the day's helper is.
  * Only the date and the name go to the app, never the email addresses.
+ * VRAD work (off-shift: ER/INPT, Free Rad, Office PF, Office US/CT/MR, Mammo, Back Up) goes to
+ * its own tabs, apart from shift work:
+ *   VRAD Days    one row per radiologist per day per option (exams, points, pay)
+ *   VRAD Months  totals per radiologist per month per option
+ *   VRAD <name>  one tab per radiologist, one row per VRAD exam
  * Sending the same day again replaces that day's rows, so a re-send never double counts.
  */
 
@@ -27,10 +32,12 @@ function doPost(e) {
     if (String(data.code || '').trim().toUpperCase() !== code.trim().toUpperCase()) return reply({ ok: false, error: 'code' });
     if (data.action === 'helpers') return reply({ ok: true, helpers: helpers(SpreadsheetApp.getActiveSpreadsheet()) });
     const who = String(data.who || '').replace(/[^A-Za-z .'-]/g, '').trim().slice(0, 40);
-    const day = String(data.day || '');
+    // VRAD work sends its day as vday, so a sheet still on an older script (no VRAD tabs)
+    // turns it away instead of saving it over the shift day.
+    const day = String((data.vrad ? data.vday : data.day) || '');
     if (!who || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return reply({ ok: false, error: 'bad' });
     const lock = LockService.getScriptLock(); lock.waitLock(20000);
-    try { save(SpreadsheetApp.getActiveSpreadsheet(), who, day, data); } finally { lock.releaseLock(); }
+    try { (data.vrad ? saveVrad : save)(SpreadsheetApp.getActiveSpreadsheet(), who, day, data); } finally { lock.releaseLock(); }
     return reply({ ok: true });
   } catch (err) {
     return reply({ ok: false, error: String(err && err.message || err) });
@@ -100,4 +107,29 @@ function save(ss, who, day, d) {
   m.getRange('A1').setFormula('=QUERY(Days!A:T,"select B, C, count(A), sum(F), sum(G), sum(I), sum(J), sum(K), sum(R), sum(S), sum(T), sum(M), sum(N), sum(O) where B is not null group by B, C order by B desc, C label count(A) \'Days\', sum(F) \'Exams\', sum(G) \'Points\', sum(I) \'Paid pts over target\', sum(J) \'Off-day pts\', sum(K) \'SOS pts\', sum(R) \'Helper pts\', sum(S) \'Office X-rays\', sum(T) \'Office US pts\', sum(M) \'Over cap\', sum(N) \'Bonus $\', sum(O) \'Late reads\'",1)');
   m.setFrozenRows(1);
 
+}
+
+const VRAD_DAYS_HEAD = ['Date', 'Month', 'Radiologist', 'Option', 'Times', 'Exams', 'Points', 'Rate $', 'Paid per', 'Pay $', 'Sent'];
+const VRAD_EXAM_HEAD = ['Date', 'Time signed', 'Option', 'Category', 'Points', 'Late', 'Pay $', 'How added', 'Sent'];
+
+function saveVrad(ss, who, day, d) {
+  const now = new Date();
+  const days = tab(ss, 'VRAD Days', VRAD_DAYS_HEAD);
+  days.getRange('A:B').setNumberFormat('@');
+  dropDay(days, day, 3, who);
+  const opts = (d.options || []).map(o => [day, day.slice(0, 7), who, String(o.option || ''), String(o.times || ''), Number(o.exams) || 0,
+    Number(o.points) || 0, Number(o.rate) || 0, String(o.per || ''), Number(o.dollars) || 0, now]);
+  if (opts.length) days.getRange(days.getLastRow() + 1, 1, opts.length, VRAD_DAYS_HEAD.length).setValues(opts);
+  const last = days.getLastRow();
+  if (last > 2) days.getRange(2, 1, last - 1, VRAD_DAYS_HEAD.length).sort([{ column: 1, ascending: false }, { column: 3, ascending: true }, { column: 4, ascending: true }]);
+
+  const ex = tab(ss, 'VRAD ' + who, VRAD_EXAM_HEAD);
+  ex.getRange('A:A').setNumberFormat('@');
+  dropDay(ex, day);
+  const rows = (d.rows || []).map(r => [day, r.time || '', r.option || '', r.category || '', Number(r.points) || 0, r.late ? 'yes' : '', Number(r.dollars) || 0, r.source || '', now]);
+  if (rows.length) ex.getRange(ex.getLastRow() + 1, 1, rows.length, VRAD_EXAM_HEAD.length).setValues(rows);
+
+  const m = ss.getSheetByName('VRAD Months') || ss.insertSheet('VRAD Months');
+  m.getRange('A1').setFormula('=QUERY(\'VRAD Days\'!A:J,"select B, C, D, count(A), sum(F), sum(G), sum(J) where B is not null group by B, C, D order by B desc, C, D label count(A) \'Days\', sum(F) \'Exams\', sum(G) \'Points\', sum(J) \'Pay $\'",1)');
+  m.setFrozenRows(1);
 }
