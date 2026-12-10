@@ -670,12 +670,15 @@ function linkedAccessions(data, canvas){
   const W = canvas.width, H = canvas.height;
   wordsOf(data).forEach(wd => {
     const m = String(wd.text||'').toUpperCase().match(M.ACCESSION); if(!m || !wd.bbox) return;
-    const { x0, y0, x1, y1 } = wd.bbox, hgt = Math.max(8, y1 - y0);
-    const ax = Math.max(0, x1), bx = Math.min(W, x1 + Math.round(2.5*hgt));
-    const ay = Math.max(0, y0 - Math.round(.3*hgt)), by = Math.min(H, y1 + Math.round(.3*hgt));
-    let n = 0, c = 0;
-    for(let y = ay; y < by; y++) for(let x = ax; x < bx; x++){ n++; c += mask[y*W + x]; }
-    if(n && c / n > 0.08) found.add(M.accessionKey(M.cleanAccession(m[0])));
+    // Size the search from the letters, not the word's box: on dark screens the box can run over the
+    // icon itself, or take in the date line below it too.
+    const { x0, y0, x1, y1 } = wd.bbox, len = Math.max(1, String(wd.text).trim().length);
+    const hgt = Math.max(8, Math.min(y1 - y0, 1.6 * (x1 - x0) / len)), yc = y0 + hgt / 2;
+    const ax = Math.max(0, Math.round(x0 + 0.75*(x1 - x0))), bx = Math.min(W, Math.round(x1 + 2.5*hgt));
+    const ay = Math.max(0, Math.round(yc - 0.8*hgt)), by = Math.min(H, Math.round(yc + 0.8*hgt));
+    let c = 0;
+    for(let y = ay; y < by; y++) for(let x = ax; x < bx; x++) c += mask[y*W + x];
+    if(c > 0.15*hgt*hgt) found.add(M.accessionKey(M.cleanAccession(m[0])));
   });
   return found;
 }
