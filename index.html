@@ -959,8 +959,10 @@ function showReview(found, dates, photos){
     if(!repeat && signed && k) repeat = near.some(o => o.signed === signed && o.what === what && oneDigitOff(o.k, k));
     if(k && signed) near.push({ k, signed, what });
     // A copy whose signed time didn't read: same exam and day, one look-alike digit off (9/0, 8/3).
-    if(!repeat && k && f.signedDate) repeat = nearDay.some(o => o.d === f.signedDate && o.what === what && (!o.signed || !signed) && lookAlikeOff(o.k, k));
-    if(k && f.signedDate) nearDay.push({ k, d: f.signedDate, what, signed });
+    // Or both times read but one was misread too (9:15 vs 9:45): same exam date, within an hour.
+    const close = (o) => !o.signed || !signed || (o.e && o.e === f.examDate && Math.abs(o.t - f.signedTime) <= 60);
+    if(!repeat && k && f.signedDate) repeat = nearDay.some(o => o.d === f.signedDate && o.what === what && close(o) && lookAlikeOff(o.k, k));
+    if(k && f.signedDate) nearDay.push({ k, d: f.signedDate, what, signed, e: f.examDate, t: f.signedTime });
     // Same accession, signed at the same time, and the exam name misread on one copy. Exams
     // ordered together share an accession but are different body parts (lumbar and thoracic
     // spine), so a copy whose body part words fit inside the other's is the same exam.
