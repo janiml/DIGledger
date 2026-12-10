@@ -63,6 +63,7 @@ button{cursor:pointer}
 .goal.hit .g-bar i{background:#4fc3a1}
 .goal .g-status{font-size:14px;font-weight:600;color:var(--on-ink)}
 .goal.hit .g-status{color:#6fdcbb}
+.goal .g-basket{display:flex;justify-content:space-between;gap:12px;font-size:13px;color:var(--on-ink);opacity:.85;margin-top:3px;font-variant-numeric:tabular-nums}
 .pts.hit{background:#dcf2ea;color:#16684f}
 @media (prefers-color-scheme:dark){.pts.hit{background:#163a2f;color:#6fdcbb}}
 .sched-status{font-size:13.5px}
@@ -453,8 +454,19 @@ function renderGoal(){
     if(shifts.length) left.append(' · ' + shifts.map(titleCase).join(' · '));
     right.textContent = money(S.OFF_RATE) + ' per point';
     const st = document.createElement('div'); st.className = 'g-row'; st.style.marginTop = '7px';
-    const s1 = document.createElement('span'); s1.className = 'g-status'; s1.textContent = pts ? pts + ' pts · ' + money(pay.dollars) + (pay.helper ? ' (helper ' + pay.helper + ' at ' + money(S.HELPER_RATE) + ')' : '') + (pay.officeXray || pay.officeUs ? ' (office: ' + pay.officeXray + ' X-rays at ' + money(S.OFFICE_XRAY) + ', ' + pay.officeUs + ' US pts at ' + money(S.OFFICE_US_RATE) + ')' : '') : 'Extra work today earns ' + money(S.OFF_RATE) + ' a point';
-    st.append(s1); g.append(st); if(pts) g.classList.add('hit'); return;
+    const s1 = document.createElement('span'); s1.className = 'g-status'; s1.textContent = pts ? pts + ' pts · ' + money(pay.dollars) : 'Extra work today earns ' + money(S.OFF_RATE) + ' a point';
+    st.append(s1); g.append(st);
+    // With helper or office work the day has more than one pay basket: show each on its own line.
+    if(pts && (pay.helper || pay.officeXray || pay.officeUs)){
+      const basket = (label, what, dollars) => { const b = document.createElement('div'); b.className = 'g-basket';
+        const l = document.createElement('span'), r = document.createElement('span');
+        l.textContent = label + ': ' + what; r.textContent = money(dollars); b.append(l, r); g.append(b); };
+      basket('Reading', pay.paid + ' pts × ' + money(S.OFF_RATE), pay.paid * S.OFF_RATE);
+      if(pay.helper) basket('Helper 6–9', pay.helper + ' pts × ' + money(S.HELPER_RATE), pay.helper * S.HELPER_RATE);
+      if(pay.officeXray) basket('Office X-rays', pay.officeXray + (pay.officeXray === 1 ? ' X-ray' : ' X-rays') + (pay.officeXrayPts != null ? ' (' + pay.officeXrayPts + ' pts)' : '') + ' at ' + money(S.OFFICE_XRAY) + ' each', pay.officeXray * S.OFFICE_XRAY);
+      if(pay.officeUs) basket('Office US', pay.officeUs + ' pts × ' + money(S.OFFICE_US_RATE), pay.officeUs * S.OFFICE_US_RATE);
+    }
+    if(pts) g.classList.add('hit'); return;
   }
   if(!tg){
     left.textContent = shifts.length ? shifts.map(titleCase).join(' · ') : 'Not on the loaded schedule';
