@@ -361,7 +361,7 @@ function shiftAt(ms){
 const hourText = (h) => clockText(Math.round((h % 24) * 60));
 const vradTimes = (d) => vradList().filter(x => localDay(x.s) === d);
 const vradWhat = (b) => b.o.each ? b.n + ' ' + b.o.each + (b.n === 1 ? '' : 's') + ' × ' + money(b.o.rate) : b.pts + ' pts × ' + money(b.o.rate);
-// ---------- helper shift: 6-9 pm weekends and holidays, $5 a point, marked with one tap for the day ----------
+// ---------- helper shift: 6-9 pm weekends and holidays, $7 a point, marked with one tap for the day ----------
 const helperOn = (d) => !!(state.helperDays && state.helperDays[d]);
 // Who signed up, from the Helpers tab of Lisa's sheet: { 'YYYY-MM-DD': 'First Last' or '' for nobody }.
 const helperList = () => (state.helperList && state.helperList.list) || {};
@@ -677,7 +677,7 @@ function openVrad(){
   }));
   // SOS and the helper shift keep their own rules; they're started from here too.
   tile('SOS', 'Help the on-call', !!sosOn, () => { closeSheet(); $('sosBtn').onclick(); });
-  tile('Helper 6-9', 'Weekends and holidays, $5 a point', helperOn(current), () => { closeSheet(); $('helperBtn').onclick(); });
+  tile('Helper 6-9', 'Weekends and holidays, $7 a point', helperOn(current), () => { closeSheet(); $('helperBtn').onclick(); });
   const list = sheet.querySelector('#vrList');
   vradTimes(current).forEach(x => { const el = document.createElement('div'); el.className = 'item';
     const t = document.createElement('span'); t.className = 'ex'; t.textContent = vradOpt(x.k).label + ' ' + clockOf(x.s) + ' – ' + (x.e ? clockOf(x.e) : 'now');
