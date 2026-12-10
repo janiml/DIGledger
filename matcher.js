@@ -387,12 +387,13 @@
   // An exam name at the start of a row: a modality word followed by a real word.
   const EXAM_START = /(?:^|[^A-Z])((?:CTA|CT|MRI|MRA|MR|US|VUC|MM|MG|XR|DXA|DEXA|NM|PET|FL|IR)\s+)(?=[A-Z<]{2,})/;
   // Words that turn up when an exam name wraps onto a second line.
-  const CONT_WORDS = new Set(['AND','NECK','HEAD','CON','CONTRAST','WO','W','DOSE','LOW','MODIFIED','SWALLOW','BARIUM','PORT','RIGHT','LEFT','BILAT','NONVASCULAR','VASCULAR','LIMITED','PERF','PERFUSION','WITH','WITHOUT','CHEST','ABDOMEN','PELVIS','SPINE','ORBITS','FACE','VIEWS','VIEW','MIN','1V','2V','3V','4V','PE','RUNOFF','STONE','PROTOCOL','ENTEROGRAPHY','UROGRAM','CHOLANGIOGRAM','COMPLETE']);
+  const CONT_WORDS = new Set(['AND','NECK','HEAD','DIAGNOSTIC','SCREENING','CON','CONTRAST','WO','W','DOSE','LOW','MODIFIED','SWALLOW','BARIUM','PORT','RIGHT','LEFT','BILAT','NONVASCULAR','VASCULAR','LIMITED','PERF','PERFUSION','WITH','WITHOUT','CHEST','ABDOMEN','PELVIS','SPINE','ORBITS','FACE','VIEWS','VIEW','MIN','1V','2V','3V','4V','PE','RUNOFF','STONE','PROTOCOL','ENTEROGRAPHY','UROGRAM','CHOLANGIOGRAM','COMPLETE']);
   function continuation(line) {
     let u = String(line || '').toUpperCase();
     if (!u.trim() || ACCESSION.test(u) || CATEGORY.test(u) || CATEGORY_XR.test(u) || EXAM_START.test(u.slice(0, 30))) return '';
     // Skip leftovers of the patient column (MRN digits, "(... MTX)") at the start.
-    u = u.replace(/^\W*(?:\S*[\d()]\S*\s+)*/, (m) => m.replace(/[^\s]/g, ' '));
+    // An icon read as a short word ("CONG", "+ &&®") can come before the MRN: skip it too.
+    u = u.replace(/^\W*(\S{1,5}\s+(?=\S*\d))?(?:\S*[\d()]\S*\s+)*/, (m, icon) => icon && CONT_WORDS.has(icon.trim()) ? m : m.replace(/[^\s]/g, ' '));
     const chunk = u.trim().split(/\s{2,}|\s(?=\S*\d\S*\/)/)[0];
     const words = chunk.split(/\s+/).flatMap(w => CONT_WORDS.has(w) ? [w] : splitTwo(w));
     if (!words.length || words.length > 4 || words.some(w => !CONT_WORDS.has(w))) return '';
@@ -407,6 +408,8 @@
   // Mend dates the reader garbles: a date run into its time ("11/9/20265:45"), a dot for the
   // space ("11/9/2026.4:40"), and slashes read as 1, 7 or 9 ("411912026", "11797/2026" → 11/9/2026).
   function fixDates(s) {
+    // "112020261045": a date with lost slashes runs straight into a time with no colon.
+    s = String(s).replace(/(?<![\d\/])([0-9\/|]{4,7}20\d{2})(1[0-2]|0?[1-9])([0-5]\d)(?![\d:])/g, '$1 $2:$3');
     s = String(s).replace(/(\b|\/)(20\d{2})[._]*(?=\d{1,2}[:.]\d{2})/g, '$1$2 ').replace(/(20\d{2})[._]+(?=\d{1,2}[:.]\d{2})/g, '$1 ');
     return s.replace(/(?<![\d\/])([0-9\/|]{4,7})(20\d{2})\b/g, (m, P, y) => {
       if (/^\d{1,2}\/\d{1,2}\/$/.test(P)) return m;
@@ -426,7 +429,13 @@
       // "1202026 5:20pm": both slashes lost. Keep the month and the time; a 0 day becomes blurry.
       .replace(/(?<![\d\/])(1[0-2])(\d)(20\d{2})(?=\s*\d{1,2}[:.]\d{2})/g, '$1/$2/$3')
       // "12/7/2026526 pm", "12/7/2026 533pm": the time's colon was lost.
-      .replace(/(\/20\d{2})\s*([1-9]|1[0-2])([0-5]\d)\s*([AaPp])\.?\s*[Mm]\b/g, '$1 $2:$3 $4m');
+      .replace(/(\/20\d{2})\s*([1-9]|1[0-2])([0-5]\d)\s*([AaPp])\.?\s*[Mm]\b/g, '$1 $2:$3 $4m')
+      // "11/20/20261045": the date runs into a time with no colon.
+      .replace(/(\/20\d{2})(1[0-2]|0?[1-9])([0-5]\d)(?!\d)/g, '$1 $2:$3')
+      // "2:38 pv", "9:10 arn": a smudged am/pm.
+      .replace(/(\d[:.]\d{2})\s*([AaPp])(?:[vVnNwW]|r[nm]|rn)\b/g, '$1 $2m')
+      // "0:48 am": no 12-hour clock shows 0; on a dark screen it's a dim 9.
+      .replace(/(^|[^\d:])0[:.]([0-5]\d)(?=\s*[AaPp]\.?[Mm]?\b)/g, '$19:$2');
   }
 
   function stampsIn(s) {
@@ -574,6 +583,8 @@
       const nextLine = !lineOk(i + 1) ? '' : junk(lines[i + 1]) && lineOk(i + 2) ? lines[i + 1] + '  ' + lines[i + 2] : lines[i + 1];
       // The status column says "Addendum" when the report was amended (e.g. pathology results).
       const addendum = /ADDEN/i.test(line.slice(acc.index + acc[0].length) + ' ' + nextLine);
+      // "Correction" in the status column: an older report being amended, so an old exam date is real.
+      const correction = /CORRECT/i.test(line.slice(acc.index + acc[0].length));
       // A row spans two lines: the exam date sits under the accession, and some layouts also show
       // the signed date and time ("Job State") on the first line. Take the dates from both lines.
       const around = line.slice(acc.index + acc[0].length) + '  ' + nextLine;
@@ -620,7 +631,7 @@
         oneDate = !listDate;
       } else signedDate = listDate;
       const ageDays = examDate && signedDate && examDate !== '?' && signedDate !== '?' ? daysBetween(examDate, signedDate) : null;
-      rows.push({ noAcc, unreadable, partial, oneDate, exam, accession: noAcc ? '' : cleanAccession(acc[0]), examDate, signedDate, signedTime, ageDays, addendum, halfTime });
+      rows.push({ noAcc, unreadable, partial, oneDate, exam, accession: noAcc ? '' : cleanAccession(acc[0]), examDate, signedDate, signedTime, ageDays, addendum, correction, halfTime });
     }
     // The list is newest first, so the rows around a row bound its signed time. A time read without
     // its am/pm takes the one that fits between them; a time not read at all, between two rows
@@ -676,12 +687,12 @@
       const mostlyFresh = ages.length >= 3 && ages.filter(a => a <= 2).length / ages.length >= 0.6;
       rows.forEach(r => {
         if (r.signedDate === '?' || !r.signedDate) r.signedDate = fill;
-        if (r.examDate === '?') r.examDate = r.signedDate;
+        if (r.examDate === '?') { r.examDate = r.signedDate; r.examGuess = true; }
         if (r.examDate && r.signedDate && r.examDate > r.signedDate) r.examDate = r.signedDate;
         // An exam a week or more older than its signing is almost always a misread day: "11/13"
         // read as "11/3" (a dropped digit, or "111312026" split the wrong way). If putting the
         // missing 1 or 2 back gives a date that fits, use it. Over a month old: don't trust it.
-        if (mostlyFresh && r.examDate && r.signedDate && daysBetween(r.examDate, r.signedDate) >= 7) {
+        if (mostlyFresh && !r.correction && !r.addendum && r.examDate && r.signedDate && daysBetween(r.examDate, r.signedDate) >= 7) {
           const [y, mo, d] = r.examDate.split('-').map(Number);
           let fixed = null;
           // Blurry digits: try the days one look-alike away (9/0, 8/0, 8/9, 6/8, 5/6, 3/8: "20" for 29),

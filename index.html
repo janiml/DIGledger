@@ -936,6 +936,8 @@ function showReview(found, dates, photos){
   // marked, not dropped, and can still be counted.
   const seen = new Set(); const rows = []; const near = []; const byAcc = new Map();
   const oneDigitOff = (a, b) => a.length === b.length && a !== b && [...a].filter((c, i) => c !== b[i]).length === 1;
+  const LOOK_PAIRS = ['09','08','89','38','56','68','17','35'], nearDay = [];
+  const lookAlikeOff = (a, b) => { if(!oneDigitOff(a, b)) return false; const i = [...a].findIndex((c, j) => c !== b[j]); return LOOK_PAIRS.some(p => p.includes(a[i]) && p.includes(b[i])); };
   const regionOf = (exam) => new Set((M.normalize(exam).match(REGION_WORDS) || []).map(w => w.replace(/^LT$/, 'LEFT').replace(/^RT$/, 'RIGHT').replace(/^ABD$/, 'ABDOMEN')));
   const subset = (a, b) => [...a].every(w => b.has(w));
   // Rows the reader got right decide first, so a garbled copy of the same row (name unreadable,
@@ -956,6 +958,11 @@ function showReview(found, dates, photos){
     const what = whatOf(f.exam);
     if(!repeat && signed && k) repeat = near.some(o => o.signed === signed && o.what === what && oneDigitOff(o.k, k));
     if(k && signed) near.push({ k, signed, what });
+    // A copy whose signed time didn't read: same exam and day, one look-alike digit off (9/0, 8/3).
+    // Or both times read but one was misread too (9:15 vs 9:45): same exam date, within an hour.
+    const close = (o) => !o.signed || !signed || (o.e && o.e === f.examDate && Math.abs(o.t - f.signedTime) <= 60);
+    if(!repeat && k && f.signedDate) repeat = nearDay.some(o => o.d === f.signedDate && o.what === what && close(o) && lookAlikeOff(o.k, k));
+    if(k && f.signedDate) nearDay.push({ k, d: f.signedDate, what, signed, e: f.examDate, t: f.signedTime });
     // Same accession, signed at the same time, and the exam name misread on one copy. Exams
     // ordered together share an accession but are different body parts (lumbar and thoracic
     // spine), so a copy whose body part words fit inside the other's is the same exam.
@@ -969,6 +976,23 @@ function showReview(found, dates, photos){
       byAcc.get(k).push({ signed, reg, mod });
     }
     repeatAt.set(i, repeat);
+  }
+  // Copies of the same exam from different photos that disagree on its age: one copy misread the
+  // exam date ("11/19" as "11/9"). Trust the copy that makes it read soonest, so a blurry copy
+  // doesn't add a late point.
+  {
+    const groups = [];
+    found.forEach(f => { const k = M.accessionKey(f.accession); if(!k || f.ageDays == null || !f.signedDate) return;
+      const w = whatOf(f.exam);
+      const g = groups.find(g => g.d === f.signedDate && g.w === w && g.ks.some(o => o === k || lookAlikeOff(o, k)));
+      if(g){ g.items.push(f); g.ks.push(k); } else groups.push({ d: f.signedDate, w, ks: [k], items: [f] }); });
+    groups.map(g => g.items).forEach(g => { if(g.length < 2) return;
+      // Copies whose exam date didn't read at all have no say. Then the age most copies agree on,
+      // and on a tie the soonest.
+      const vote = g.filter(f => !f.examGuess && f.ageDays >= 0); if(!vote.length) return;
+      const n = (f) => vote.filter(o => o.ageDays === f.ageDays).length;
+      const best = vote.reduce((a, b) => n(b) > n(a) || (n(b) === n(a) && b.ageDays < a.ageDays) ? b : a);
+      g.forEach(f => { if(f.ageDays !== best.ageDays){ f.ageDays = best.ageDays; f.examDate = best.examDate; f.dateDoubt = null; } }); });
   }
   // Accession numbers are handed out in order, so an exam's number says roughly when it was done.
   // A row whose exam date looked misread (dateDoubt) is settled by the rows around its number:
