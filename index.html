@@ -322,8 +322,9 @@ const dayMoney = (d) => {
 
 // ---------- render ----------
 function render(){
+  if(current > today()) current = today();   // no future days
   $('dayLabel').textContent = prettyDay(current);
-  $('dayInput').value = current;
+  $('dayInput').value = current; $('dayInput').max = today(); $('nextDay').disabled = current >= today();
   const rows = dayRows(current);
   $('dayTotal').innerHTML = dayTotal(current) + '<small>pts</small>';
   const d = parseIso(current);
@@ -601,10 +602,10 @@ function askHardware(day, n, pts){
 }
 
 // ---------- day nav ----------
-function shift(n){ const d = parseIso(current); d.setDate(d.getDate()+n); current = iso(d); render(); }
+function shift(n){ const d = parseIso(current); d.setDate(d.getDate()+n); current = iso(d) > today() ? today() : iso(d); render(); }
 $('prevDay').onclick = () => shift(-1);
 $('nextDay').onclick = () => shift(1);
-$('dayInput').onchange = (e) => { if(e.target.value){ current = e.target.value; render(); } };
+$('dayInput').onchange = (e) => { if(e.target.value){ current = e.target.value > today() ? today() : e.target.value; render(); } };
 
 // ---------- toast ----------
 let toastTimer;
@@ -866,7 +867,7 @@ async function runScan(files){
       currentProgress = (m) => { if(m.status === 'recognizing text'){ bar.style.width = Math.max(10, Math.round(m.progress*100)) + '%'; st.textContent = Math.round(m.progress*100) + '%'; } };
       const { data } = await w.recognize(canvas, {}, { text: true, blocks: true });
       currentProgress = null;
-      const parsed = M.parseWorklist(data.text || '');
+      const parsed = M.parseWorklist(data.text || '', { today: today() });
       const linked = linkedAccessions(data, canvas);
       parsed.rows.forEach(x => { x.linked = linked.has(M.accessionKey(x.accession)); });
       bar.style.width = '100%';
@@ -1045,7 +1046,8 @@ function showReview(found, dates, photos){
     let late = !noLate && f.ageDays != null && f.ageDays >= M.LATE_DAYS;
     let lateAsk = null;
     if(!noLate && doubt && (doubt.readAge >= M.LATE_DAYS) !== late){ lateAsk = { msg: doubtTxt + 'Was it read late?', readAge: doubt.readAge, fixedAge: f.ageDays }; late = null; }
-    const day = S.creditDay(f.signedDate, f.signedTime, state.schedule && state.schedule.name ? state.schedule.days : null, state.targets);
+    let day = S.creditDay(f.signedDate, f.signedTime, state.schedule && state.schedule.name ? state.schedule.days : null, state.targets);
+    if(day && day > today()) day = today();   // never credit a day that hasn't happened
     rows.push({ signed, id, repeat, force: false, photo: f.photo, linked: !!f.linked, choice, choiceMsg, day, signedDate: f.signedDate, exam: f.exam, accession: f.accession, akey: k, key, points, ask: c.ask || null, norm, remember: !(f.unreadable || f.partial || f.guessed), guessed: !!f.guessed, late, lateAsk, ageDays: f.ageDays });
   }
 
@@ -1061,6 +1063,7 @@ function showReview(found, dates, photos){
   { const counts = {}; let best = 0; rows.forEach(r => { if(r.day) counts[r.day] = (counts[r.day]||0) + 1; });
     for(const d in counts) if(counts[d] > best){ best = counts[d]; workDate = d; }
     if(!best){ for(const d in dates) if(dates[d] > best){ best = dates[d]; workDate = d; } } }
+  if(workDate > today()) workDate = today();
   // One upload is one shift's work: exams signed on another day stay with the photo's main day,
   // unless the schedule shows you had a shift on that other day too.
   rows.forEach(r => {
@@ -1087,7 +1090,7 @@ function showReview(found, dates, photos){
   const dateField = document.createElement('label'); dateField.className = 'field';
   dateField.innerHTML = '<span>Save to day</span><input type="date" id="revDate">';
   sheet.append(dateField);
-  const revDate = dateField.querySelector('input'); revDate.value = workDate;
+  const revDate = dateField.querySelector('input'); revDate.max = today(); revDate.value = workDate;
 
   const dupNote = document.createElement('div'); dupNote.className = 'note';
   const askNote = document.createElement('div'); askNote.className = 'callout';
@@ -1180,7 +1183,7 @@ function showReview(found, dates, photos){
     add.disabled = !open && n === 0;
     add.textContent = open ? 'Make ' + open + ' more pick' + (open===1?'':'s') + ' ↓' : n ? 'Add ' + n + (n===1?' exam':' exams') + ' · ' + pts + ' pts' : 'Nothing new to add';
   }
-  revDate.onchange = () => { dayPicked = true; draw(); };
+  revDate.onchange = () => { if(revDate.value > today()) revDate.value = today(); dayPicked = true; draw(); };
   list.addEventListener('redraw', () => draw());
   add.onclick = () => {
     const need = list.querySelector('.item.need');

@@ -427,7 +427,33 @@
       .sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : (a.t ?? -1) - (b.t ?? -1));
   }
 
-  function parseWorklist(text) {
+  // Today on this phone, as YYYY-MM-DD.
+  const todayIso = () => { const t = new Date(); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); };
+  // A date after today can only be a misread ("12/8" read as "12/18", 2026 as 2028). Try the
+  // look-alike readings that land on or before today: keep `ref` (the date the other rows show) if
+  // it is one of them, else the one nearest today if it is within 2 days, else today.
+  function unFuture(date, today, ref) {
+    if (!date || date === '?' || date <= today) return date;
+    const [y, mo, d] = date.split('-').map(Number), ty = Number(today.slice(0, 4));
+    const LOOK = { 0: '89', 9: '08', 8: '0963', 6: '85', 5: '6', 3: '8', 1: '7', 7: '1' };
+    const alt = (n) => { const ds = String(n), out = new Set([n]);
+      for (let k = 0; k < ds.length; k++) for (const c of (LOOK[ds[k]] || '')) out.add(Number(ds.slice(0, k) + c + ds.slice(k + 1)));
+      if (ds.length === 2) { out.add(Number(ds[0])); out.add(Number(ds[1])); }
+      return [...out]; };
+    const cands = [];
+    for (const yy of new Set([y, ty, ty - 1])) for (const mm of alt(mo)) for (const dd of alt(d)) {
+      const c = yy + '-' + String(mm).padStart(2, '0') + '-' + String(dd).padStart(2, '0');
+      if (validIso(c) && c <= today) cands.push(c);
+    }
+    // An exam is most often signed the day it's read, so when in doubt it's today. The other rows'
+    // date wins only when it is itself one of the look-alike readings.
+    if (ref && ref <= today && cands.includes(ref)) return ref;
+    cands.sort((a, b) => daysBetween(b, today) - daysBetween(a, today) || (a < b ? 1 : -1));
+    return cands.length && daysBetween(cands[0], today) <= 2 ? cands[0] : today;
+  }
+
+  function parseWorklist(text, opts) {
+    const today = (opts && opts.today) || todayIso();
     const lines = String(text || '').split(/\r?\n/).map(fixAccessions);
     const used = new Set();
     const rows = [];
@@ -440,7 +466,7 @@
     if (firstRow < 0 && hdr >= 0) firstRow = hdr + 1;
     // A blurry filter date ('?') says nothing about the day.
     const headDates = stampsIn(lines.slice(0, firstRow < 0 ? lines.length : firstRow).join('\n')).map(s => s.d).filter(d => d !== '?');
-    const listDate = headDates.length && headDates.every(d => d === headDates[0]) ? headDates[0] : null;
+    let listDate = headDates.length && headDates.every(d => d === headDates[0]) ? headDates[0] : null;
     const dateCounts = {};
     for (let i = 0; i < lines.length; i++) {
       if (used.has(i)) continue;
@@ -575,6 +601,17 @@
         if (fit.length && (hi != null || lo != null)) r.signedTime = fit.sort((a, b) => gap(a) - gap(b))[0];
       } else if (hi != null && lo != null && hi >= lo && hi - lo <= 20) { r.signedTime = lo; r.timeGuess = true; }
     });
+    // No date can be after today: repair misread future dates against the date the other rows show.
+    {
+      const c = {}; let ref = null, bn = 0;
+      rows.forEach(r => { if (r.signedDate && r.signedDate !== '?' && r.signedDate <= today) c[r.signedDate] = (c[r.signedDate] || 0) + 1; });
+      for (const d in c) if (c[d] > bn) { bn = c[d]; ref = d; }
+      if (listDate && listDate > today) listDate = unFuture(listDate, today, ref);
+      rows.forEach(r => {
+        if (r.signedDate && r.signedDate !== '?' && r.signedDate > today) { r.signedDate = unFuture(r.signedDate, today, ref || listDate); r.dateRepaired = true; }
+        if (r.examDate && r.examDate !== '?' && r.examDate > today) { r.examDate = unFuture(r.examDate, today, r.signedDate !== '?' ? r.signedDate : ref); r.dateRepaired = true; }
+      });
+    }
     // A row where the signed date wasn't read has only its exam date. When the other rows on the
     // photo show when they were signed, this one was signed then too, not on its exam date.
     // Blurry dates ('?') borrow from the rest of the photo: the list's date filter, or the date
@@ -583,7 +620,7 @@
       const c = {}; let best = null, bn = 0;
       rows.forEach(r => { if (r.signedDate && r.signedDate !== '?') c[r.signedDate] = (c[r.signedDate] || 0) + 1; });
       for (const d in c) if (c[d] > bn) { bn = c[d]; best = d; }
-      const fill = listDate || best;
+      const fill = listDate || best || today;   // when in doubt, it was read today
       // Correct an old-looking exam date only when it's the odd one out: most exams on the photo
       // were read within two days. A page of genuinely old exams (addenda, backlog) is left alone.
       const ages = rows.map(r => { const s = r.signedDate === '?' || !r.signedDate ? fill : r.signedDate, e = r.examDate === '?' ? s : r.examDate;
@@ -678,6 +715,7 @@
       const any = String(text || '').match(DATE);
       if (any) workDate = isoDate(any);
     }
+    if (!workDate || workDate > today) workDate = today;
     return { rows, workDate };
   }
 
