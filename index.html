@@ -63,6 +63,7 @@ button{cursor:pointer}
 .goal.hit .g-bar i{background:#4fc3a1}
 .goal .g-status{font-size:14px;font-weight:600;color:var(--on-ink)}
 .goal.hit .g-status{color:#6fdcbb}
+.goal .g-basket{display:flex;justify-content:space-between;gap:12px;font-size:13px;color:var(--on-ink);opacity:.85;margin-top:3px;font-variant-numeric:tabular-nums}
 .pts.hit{background:#dcf2ea;color:#16684f}
 @media (prefers-color-scheme:dark){.pts.hit{background:#163a2f;color:#6fdcbb}}
 .sched-status{font-size:13.5px}
@@ -76,6 +77,14 @@ button{cursor:pointer}
 #sosBtn.on{background:#c0392b;color:#fff;border-color:#c0392b}
 #officeBtn.on{background:#6b4fbb;color:#fff;border-color:#6b4fbb}
 #helperBtn.on{background:var(--teal);color:#fff;border-color:var(--teal)}
+#vradBtn.on{background:#6b4fbb;color:#fff;border-color:#6b4fbb}
+.vrad-opts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.vrad-opts button{text-align:left;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--raised);color:inherit;font:inherit}
+.vrad-opts button b{display:block;font-size:15px}
+.vrad-opts button small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.vrad-opts button.on{background:#6b4fbb;border-color:#6b4fbb;color:#fff}
+.vrad-opts button.on small{color:#e6defa}
+.goal.vrad-sum{border-top:1px solid rgba(255,255,255,.12);padding-top:10px}
 .shot{display:block;max-width:100%;max-height:38vh;margin:0 auto 12px;border-radius:10px;border:1px solid var(--line)}
 .shot-ok{color:var(--teal)}
 .btn{border:none;border-radius:12px;padding:14px 16px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px}
@@ -163,6 +172,7 @@ h2{font-family:var(--mono);font-size:11.5px;letter-spacing:.12em;text-transform:
       <div class="side" id="daySide">0 exams<br>Week <b>0</b> · Month <b>0</b></div>
     </div>
     <div class="goal" id="dayGoal" hidden></div>
+    <div class="goal vrad-sum" id="vradSum" hidden></div>
   </div>
 </header>
 
@@ -178,9 +188,10 @@ h2{font-family:var(--mono);font-size:11.5px;letter-spacing:.12em;text-transform:
       Take worklist photos
     </button>
     <button class="btn btn-quiet" id="manualBtn">By hand</button>
-    <button class="btn btn-quiet" id="sosBtn">SOS mode</button>
-    <button class="btn btn-quiet" id="helperBtn">Helper 6-9</button>
-    <button class="btn btn-quiet" id="officeBtn">Office PF / US</button>
+    <button class="btn btn-quiet" id="vradBtn">VRAD</button>
+    <button class="btn btn-quiet" id="sosBtn" hidden>SOS mode</button>
+    <button class="btn btn-quiet" id="helperBtn" hidden>Helper 6-9</button>
+    <button class="btn btn-quiet" id="officeBtn" hidden>Office PF / US</button>
     <input type="file" id="camInput" accept="image/*" capture="environment" hidden>
   </div>
   <p class="hint" id="helperWho" hidden></p>
@@ -239,11 +250,12 @@ function prettyDay(s){
 const dayRows = (d) => state.days[d] || [];
 // An exam's points plus its late bonus (exam waited LATE_DAYS+ days before it was read).
 // Office PF / US exams don't get the late point.
-const entryPts = (r) => (r.points||0) + (r.late && !officeKind(r) ? M.LATE_BONUS : 0);
+const entryPts = (r) => (r.points||0) + (r.late && !officeKind(r) && !vradFlat(r) ? M.LATE_BONUS : 0);
 const isSpineCt = (r) => M.SPINE_CT_KEYS.includes(r.key);
 const spineCount = (d) => dayRows(d).filter(isSpineCt).length;
 const hardwareOn = (d) => Math.min(state.hardware[d] || 0, spineCount(d));
-const dayTotal = (d) => dayRows(d).reduce((s,r)=>s+entryPts(r),0) + hardwareOn(d) * M.HARDWARE_BONUS;
+// The shift's points: VRAD work is paid and sent on its own.
+const dayTotal = (d) => shiftRows(d).reduce((s,r)=>s+entryPts(r),0) + hardwareOn(d) * M.HARDWARE_BONUS;
 // ---------- schedule targets ----------
 const shiftsOn = (d) => (state.schedule && state.schedule.days[d]) || [];
 const targetOn = (d) => S.dayTarget(shiftsOn(d), state.targets);
@@ -275,6 +287,8 @@ const clockOf = (ms) => clockText(new Date(ms).getHours() * 60 + new Date(ms).ge
 // X-rays signed while it's on pay a flat $7 each, ultrasound points $5, no late point.
 const officeList = () => state.office || (state.office = []);
 const officeActive = () => officeList().find(x => !x.e) || null;
+// Office PF / US now lives under VRAD. Days already logged keep their office pay; an office time left on is ended.
+if(state.office) state.office.forEach(x => { if(!x.e) x.e = Date.now(); });
 const OFFICE_XRAY_KEYS = ['xray', 'xray_bilat', 'xray_bone_survey'];
 function officeKind(r){
   if(!r || !r.signed || !state.office || !state.office.length) return null;
@@ -286,6 +300,67 @@ function officeKind(r){
   return null;
 }
 const officeTimes = (d) => officeList().filter(x => localDay(x.s) === d);
+// ---------- VRAD: work outside a shift (a day off, or before or after hours) ----------
+// The reader picks what they're doing, does it, sends it in and turns it off. Exams signed while an
+// option is on that fit it are paid by that option alone and go to the VRAD sheet, never toward the
+// shift's target. Exams that don't fit (a CT signed during Mammo) stay with the day's usual work.
+// Sessions are kept as [{ k: option, s: start ms, e: end ms or null while on }].
+const CT_MR = /^(ct|cta|mr|mra|mrv)_/;
+const VRAD = [
+  { k: 'er', label: 'ER/INPT', note: 'Usual points, ' + '$10 a point', rate: 10, fits: () => true },
+  { k: 'free', label: 'Free Rad', note: 'CT and MR, $10 a point', rate: 10, fits: (r) => CT_MR.test(r.key || '') },
+  { k: 'pf', label: 'Office PF', note: 'X-rays, $7 each', rate: 7, each: 'X-ray', fits: (r) => OFFICE_XRAY_KEYS.includes(r.key) },
+  { k: 'office', label: 'Office US/CT/MR', note: 'US $5 a point, CT/MR $10 a point, no cap', rate: 10, fits: (r) => /^us_/.test(r.key || '') || CT_MR.test(r.key || ''),
+    // Ultrasound and CT/MR pay differently, so they're two baskets.
+    part: (r) => /^us_/.test(r.key || '') ? { k: 'office_us', label: 'Office US', rate: 5 } : { k: 'office_ctmr', label: 'Office CT/MR', rate: 10 } },
+  { k: 'mammo', label: 'Mammo', note: 'Screening mammos, $40 each', rate: 40, each: 'screen', fits: (r) => r.key === 'mammo_screening' },
+  { k: 'backup', label: 'Back Up', note: 'Usual points, $5 a point', rate: 5, fits: () => true },
+];
+const vradOpt = (k) => VRAD.find(o => o.k === k) || null;
+const vradList = () => state.vrad || (state.vrad = []);
+const vradActive = () => vradList().find(x => !x.e) || null;
+function vradKind(r){
+  if(!r) return null;
+  // Added by hand while an option was on: tagged when added.
+  if(r.vrad){ const o = vradOpt(r.vrad); return o && o.fits(r) ? r.vrad : null; }
+  if(!r.signed || !state.vrad || !state.vrad.length) return null;
+  const m = String(r.signed).split(' ')[1]; if(m == null || m === '') return null;
+  const t = signedMs(r.signed);
+  const w = vradList().find(x => t >= x.s - 60000 && t <= (x.e || Date.now()) + 60000 && vradOpt(x.k) && vradOpt(x.k).fits(r));
+  return w ? w.k : null;
+}
+const vradRows = (d) => dayRows(d).filter(r => vradKind(r));
+// Rows of one VRAD session (signed, or added by hand, while it was on).
+const vradIn = (r, w) => { if(vradKind(r) !== w.k) return false; const end = (w.e || Date.now()) + 60000;
+  if(r.vrad) return r.at >= w.s - 60000 && r.at <= end;
+  const t = signedMs(r.signed); return t >= w.s - 60000 && t <= end; };
+const shiftRows = (d) => dayRows(d).filter(r => !vradKind(r));
+// Options paid per exam (X-rays, screens) pay a flat amount: no late point.
+const vradFlat = (r) => { const o = vradOpt(vradKind(r)); return !!(o && o.each); };
+// The pay basket a VRAD exam falls in: its option, or part of it (Office US vs Office CT/MR).
+const vradBasket = (r) => { const o = vradOpt(vradKind(r)); if(!o) return null; return o.part ? Object.assign({ k0: o.k }, o.part(r)) : { k0: o.k, k: o.k, label: o.label, rate: o.rate, each: o.each }; };
+const vradDollars = (r) => { const b = vradBasket(r); return !b ? 0 : b.each ? b.rate : entryPts(r) * b.rate; };
+// The day's VRAD work by basket, in the order of VRAD: [{ o: { k, k0, label, rate, each }, n, pts, dollars }].
+function vradPay(d){
+  const by = {}, order = [];
+  vradRows(d).forEach(r => { const o = vradBasket(r); let b = by[o.k]; if(!b){ b = by[o.k] = { o, n: 0, pts: 0, dollars: 0 }; order.push(b); } b.n++; b.pts += entryPts(r); b.dollars += vradDollars(r); });
+  const idx = (b) => VRAD.findIndex(o => o.k === b.o.k0) * 10 + (/ctmr/.test(b.o.k) ? 1 : 0);
+  return order.sort((a, b) => idx(a) - idx(b));
+}
+// VRAD is for work outside the shift: no option starts during the reading shift's hours
+// (including last night's overnight shift running past midnight).
+function shiftAt(ms){
+  if(!state.schedule || !state.schedule.name) return null;
+  const d = localDay(ms), dt = new Date(ms), m = dt.getHours() * 60 + dt.getMinutes();
+  const own = S.readingShift(shiftsOn(d), state.targets);
+  if(own && m >= own.start * 60 && m < own.end * 60) return own;
+  const night = S.readingShift(shiftsOn(S.addDays(d, -1)), state.targets);
+  if(night && night.end > 24 && m < (night.end - 24) * 60) return night;
+  return null;
+}
+const hourText = (h) => clockText(Math.round((h % 24) * 60));
+const vradTimes = (d) => vradList().filter(x => localDay(x.s) === d);
+const vradWhat = (b) => b.o.each ? b.n + ' ' + b.o.each + (b.n === 1 ? '' : 's') + ' × ' + money(b.o.rate) : b.pts + ' pts × ' + money(b.o.rate);
 // ---------- helper shift: 6-9 pm weekends and holidays, $5 a point, marked with one tap for the day ----------
 const helperOn = (d) => !!(state.helperDays && state.helperDays[d]);
 // Who signed up, from the Helpers tab of Lisa's sheet: { 'YYYY-MM-DD': 'First Last' or '' for nobody }.
@@ -314,11 +389,27 @@ const helperWhoText = (d) => {
 const dayMoney = (d) => {
   const sc = state.schedule; if(!sc || !sc.name || !(sc.span && sc.span[d])) return null;
   const tg = targetOn(d);
-  const items = dayRows(d).map(r => { const office = tg ? null : officeKind(r);
+  const items = shiftRows(d).map(r => { const office = tg ? null : officeKind(r);
     return { pts: entryPts(r), signed: r.signed || null, sos: isSos(d, r.signed), helper: !office && isHelper(d, r.signed), office }; });
   if(hardwareOn(d)) items.push({ pts: hardwareOn(d) * M.HARDWARE_BONUS, signed: null });
   return S.dayPay(items, tg ? tg.target : null, tg ? S.readingShift(shiftsOn(d), state.targets) : null, d, tg ? S.capFor(d, shiftsOn(d)) : null);
 };
+
+// The day's VRAD work under the shift's numbers: one line per option.
+function renderVradSum(){
+  const box = $('vradSum'); box.textContent = '';
+  const pay = vradPay(current), on = vradActive();
+  box.hidden = !pay.length && !(on && localDay(on.s) === current);
+  if(box.hidden) return;
+  const head = document.createElement('div'); head.className = 'g-row';
+  const a = document.createElement('span'), b = document.createElement('span');
+  const tot = pay.reduce((t, x) => t + x.dollars, 0);
+  a.innerHTML = '<b>VRAD</b>'; if(on && localDay(on.s) === current) a.append(' · ' + vradOpt(on.k).label + ' on since ' + clockOf(on.s));
+  b.textContent = pay.length ? money(tot) : ''; head.append(a, b); box.append(head);
+  pay.forEach(x => { const r = document.createElement('div'); r.className = 'g-basket';
+    const l = document.createElement('span'), v = document.createElement('span');
+    l.textContent = x.o.label + ': ' + vradWhat(x); v.textContent = money(x.dollars); r.append(l, v); box.append(r); });
+}
 
 // ---------- render ----------
 function render(){
@@ -326,20 +417,26 @@ function render(){
   $('dayLabel').textContent = prettyDay(current);
   $('dayInput').value = current; $('dayInput').max = today(); $('nextDay').disabled = current >= today();
   const rows = dayRows(current);
-  $('dayTotal').innerHTML = dayTotal(current) + '<small>pts</small>';
+  // While a VRAD option is on, the big number is that session alone, starting from 0.
+  const von = vradActive(), vSess = von && localDay(von.s) === current ? von : null;
+  if(vSess){ const o = vradOpt(vSess.k), sess = rows.filter(r => vradIn(r, vSess));
+    const n = o.each ? sess.length : sess.reduce((t, r) => t + entryPts(r), 0);
+    $('dayTotal').innerHTML = n + '<small>' + (o.each ? o.each + (n === 1 ? '' : 's') : 'pts') + ' · ' + o.label + '</small>'; }
+  else $('dayTotal').innerHTML = dayTotal(current) + '<small>pts</small>';
   const d = parseIso(current);
   const wkStart = new Date(d); wkStart.setDate(d.getDate() - ((d.getDay()+6)%7));
-  let wk = 0, mo = 0, moBonus = 0;
+  let wk = 0, mo = 0, moBonus = 0, moVrad = 0;
   for(const k in state.days){
     const kd = parseIso(k);
     if(kd >= wkStart && kd <= new Date(wkStart.getFullYear(),wkStart.getMonth(),wkStart.getDate()+6)) wk += dayTotal(k);
     if(kd.getFullYear()===d.getFullYear() && kd.getMonth()===d.getMonth()){
       mo += dayTotal(k);
       const pay = dayMoney(k); if(pay) moBonus += pay.dollars;
+      vradPay(k).forEach(b => moVrad += b.dollars);
     }
   }
-  $('daySide').innerHTML = rows.length + (rows.length===1?' exam':' exams') + '<br>Week <b>'+wk+'</b> · Month <b>'+mo+'</b>' + (state.schedule ? '<br>Month bonus <b>'+money(moBonus)+'</b>' : '');
-  renderGoal();
+  $('daySide').innerHTML = (vSess ? 'Shift <b>' + dayTotal(current) + '</b> pts · ' : '') + rows.length + (rows.length===1?' exam':' exams') + '<br>Week <b>'+wk+'</b> · Month <b>'+mo+'</b>' + (state.schedule ? '<br>Month bonus <b>'+money(moBonus)+'</b>' : '') + (moVrad ? '<br>Month VRAD <b>'+money(moVrad)+'</b>' : '');
+  renderGoal(); renderVradSum();
 
   const box = $('items'); box.textContent = '';
   if(!rows.length){
@@ -350,7 +447,7 @@ function render(){
     const t = document.createElement('div'); t.className = 't';
     const ex = document.createElement('div'); ex.className = 'ex'; ex.textContent = r.exam || labelFor(r.key);
     const meta = document.createElement('div'); meta.className = 'meta';
-    meta.textContent = labelFor(r.key) + (r.accession ? ' · ' + r.accession : '') + (r.source==='manual' ? ' · by hand' : '') + (r.late ? ' · read ' + r.ageDays + ' days later +' + M.LATE_BONUS : '');
+    meta.textContent = labelFor(r.key) + (r.accession ? ' · ' + r.accession : '') + (r.source==='manual' ? ' · by hand' : '') + (r.late ? ' · read ' + r.ageDays + ' days later' + (vradFlat(r) ? '' : ' +' + M.LATE_BONUS) : '') + (vradKind(r) ? ' · VRAD ' + vradOpt(vradKind(r)).label : '');
     t.append(ex, meta);
     const sel = pointSelect(r.points, false);
     sel.className = 'ptsel'; sel.setAttribute('aria-label','Points for '+(r.exam||'exam'));
@@ -433,6 +530,8 @@ function renderSos(){
   b.textContent = on ? 'SOS on · ' + clockOf(on.s) : 'SOS mode';
   const h = $('helperBtn'), hon = helperOn(current);
   h.classList.toggle('on', hon); h.textContent = hon ? 'Helper 6-9 ✓' : 'Helper 6-9';
+  const vb = $('vradBtn'), von = vradActive();
+  vb.classList.toggle('on', !!(von || on)); vb.textContent = von ? 'VRAD: ' + vradOpt(von.k).label + ' · ' + clockOf(von.s) : on ? 'VRAD: SOS · ' + clockOf(on.s) : 'VRAD';
   const o = $('officeBtn'), oon = officeActive();
   o.classList.toggle('on', !!oon); o.textContent = oon ? 'Office PF / US on · ' + clockOf(oon.s) : 'Office PF / US';
   const w = $('helperWho'), wt = helperWhoText(current);
@@ -453,8 +552,19 @@ function renderGoal(){
     if(shifts.length) left.append(' · ' + shifts.map(titleCase).join(' · '));
     right.textContent = money(S.OFF_RATE) + ' per point';
     const st = document.createElement('div'); st.className = 'g-row'; st.style.marginTop = '7px';
-    const s1 = document.createElement('span'); s1.className = 'g-status'; s1.textContent = pts ? pts + ' pts · ' + money(pay.dollars) + (pay.helper ? ' (helper ' + pay.helper + ' at ' + money(S.HELPER_RATE) + ')' : '') + (pay.officeXray || pay.officeUs ? ' (office: ' + pay.officeXray + ' X-rays at ' + money(S.OFFICE_XRAY) + ', ' + pay.officeUs + ' US pts at ' + money(S.OFFICE_US_RATE) + ')' : '') : 'Extra work today earns ' + money(S.OFF_RATE) + ' a point';
-    st.append(s1); g.append(st); if(pts) g.classList.add('hit'); return;
+    const s1 = document.createElement('span'); s1.className = 'g-status'; s1.textContent = pts ? pts + ' pts · ' + money(pay.dollars) : 'Extra work today earns ' + money(S.OFF_RATE) + ' a point';
+    st.append(s1); g.append(st);
+    // With helper or office work the day has more than one pay basket: show each on its own line.
+    if(pts && (pay.helper || pay.officeXray || pay.officeUs)){
+      const basket = (label, what, dollars) => { const b = document.createElement('div'); b.className = 'g-basket';
+        const l = document.createElement('span'), r = document.createElement('span');
+        l.textContent = label + ': ' + what; r.textContent = money(dollars); b.append(l, r); g.append(b); };
+      basket('Reading', pay.paid + ' pts × ' + money(S.OFF_RATE), pay.paid * S.OFF_RATE);
+      if(pay.helper) basket('Helper 6–9', pay.helper + ' pts × ' + money(S.HELPER_RATE), pay.helper * S.HELPER_RATE);
+      if(pay.officeXray) basket('Office X-rays', pay.officeXray + (pay.officeXray === 1 ? ' X-ray' : ' X-rays') + (pay.officeXrayPts != null ? ' (' + pay.officeXrayPts + ' pts)' : '') + ' at ' + money(S.OFFICE_XRAY) + ' each', pay.officeXray * S.OFFICE_XRAY);
+      if(pay.officeUs) basket('Office US', pay.officeUs + ' pts × ' + money(S.OFFICE_US_RATE), pay.officeUs * S.OFFICE_US_RATE);
+    }
+    if(pts) g.classList.add('hit'); return;
   }
   if(!tg){
     left.textContent = shifts.length ? shifts.map(titleCase).join(' · ') : 'Not on the loaded schedule';
@@ -540,6 +650,51 @@ function openOffice(){
     save(); closeSheet(); render();
   };
   sheet.querySelector('#ofCancel').onclick = closeSheet;
+}
+$('vradBtn').onclick = () => { try{ openVrad(); }catch(e){ toast('VRAD could not open: ' + (e && e.message || e)); } };
+function openVrad(){
+  const on = vradActive(), now = Date.now(), d = localDay(now), sosOn = sosActive();
+  const sheet = openSheet();
+  sheet.innerHTML = '<h3>VRAD</h3><div class="sub">For work outside your shift: a day off, or before or after hours. Pick what you\'re doing, do the work, send it in, then turn it off. Only exams signed while it\'s on count, and each option is paid and sent on its own (to the sheet\'s VRAD tabs), apart from your shift.</div>' +
+    '<div class="shot-ok" style="font-size:14px" id="vrNow" hidden></div>' +
+    '<div class="vrad-opts" id="vrOpts"></div>' +
+    '<div class="list" id="vrList"></div>' +
+    '<details><summary style="cursor:pointer;color:var(--teal);font-weight:600">Add a time you forgot to start</summary><div style="display:grid;gap:8px;margin-top:10px"><label class="field"><span>Doing</span><select id="vrKind"></select></label><label class="field"><span>Started</span><input type="datetime-local" id="vrFrom"></label><label class="field"><span>Ended</span><input type="datetime-local" id="vrTo"></label><button class="btn btn-quiet" id="vrAdd">Add this time</button></div></details>' +
+    '<div class="sheet-actions"><button class="btn btn-quiet" id="vrCancel">Close</button><button class="btn btn-primary" id="vrSend">Send VRAD work</button></div>';
+  const nowEl = sheet.querySelector('#vrNow');
+  if(on){ const bs = vradPay(localDay(on.s)).filter(x => x.o.k0 === on.k);
+    nowEl.hidden = false; nowEl.textContent = vradOpt(on.k).label + ' on since ' + clockOf(on.s) + (bs.length ? ' · ' + bs.map(b => vradWhat(b) + ' = ' + money(b.dollars)).join(' · ') : ' · nothing signed yet') + '. Tap it again to turn it off.'; }
+  const opts = sheet.querySelector('#vrOpts');
+  const tile = (label, note, isOn, fn) => { const b = document.createElement('button'); b.className = isOn ? 'on' : '';
+    const t = document.createElement('b'), n = document.createElement('small'); t.textContent = label; n.textContent = isOn ? 'On · tap to turn off' : note; b.append(t, n); b.onclick = fn; opts.append(b); };
+  VRAD.forEach(o => tile(o.label, o.note, !!(on && on.k === o.k), () => {
+    if(on && on.k === o.k){ on.e = Date.now(); save(); render(); toast(o.label + ' ended at ' + clockOf(on.e)); openVradSend(localDay(on.s)); return; }
+    const sh = shiftAt(Date.now());
+    if(sh) return toast('VRAD is for work outside your shift. Your ' + titleCase(sh.assignment) + ' shift runs ' + hourText(sh.start) + '–' + hourText(sh.end) + '.');
+    if(on) on.e = Date.now();
+    vradList().push({ k: o.k, s: Date.now(), e: null }); save(); closeSheet(); render();
+    toast(o.label + ' started. ' + o.note + ' for exams you sign from now.');
+  }));
+  // SOS and the helper shift keep their own rules; they're started from here too.
+  tile('SOS', 'Help the on-call', !!sosOn, () => { closeSheet(); $('sosBtn').onclick(); });
+  tile('Helper 6-9', 'Weekends and holidays, $5 a point', helperOn(current), () => { closeSheet(); $('helperBtn').onclick(); });
+  const list = sheet.querySelector('#vrList');
+  vradTimes(current).forEach(x => { const el = document.createElement('div'); el.className = 'item';
+    const t = document.createElement('span'); t.className = 'ex'; t.textContent = vradOpt(x.k).label + ' ' + clockOf(x.s) + ' – ' + (x.e ? clockOf(x.e) : 'now');
+    const del = document.createElement('button'); del.textContent = 'Remove'; del.style.cssText = 'background:none;border:none;color:var(--muted)';
+    del.onclick = () => { state.vrad = vradList().filter(y => y !== x); save(); closeSheet(); render(); };
+    el.append(t, del); list.append(el); });
+  const ks = sheet.querySelector('#vrKind'); VRAD.forEach(o => ks.append(new Option(o.label, o.k)));
+  sheet.querySelector('#vrFrom').value = toLocalInput(now - 2 * 3600000); sheet.querySelector('#vrTo').value = toLocalInput(now);
+  sheet.querySelector('#vrAdd').onclick = () => {
+    const a = Date.parse(sheet.querySelector('#vrFrom').value), b = Date.parse(sheet.querySelector('#vrTo').value), k = ks.value;
+    if(!(a < b)) return toast('The end has to be after the start.');
+    if(b > Date.now() + 60000) return toast('The end can\'t be in the future.');
+    for(let t = a; t < b; t += 5 * 60000){ const sh = shiftAt(t); if(sh) return toast('That time overlaps your ' + titleCase(sh.assignment) + ' shift (' + hourText(sh.start) + '–' + hourText(sh.end) + '). VRAD is for work outside your shift.'); }
+    vradList().push({ k, s: a, e: b }); save(); closeSheet(); render(); toast(vradOpt(k).label + ' ' + clockOf(a) + ' – ' + clockOf(b) + ' added');
+  };
+  sheet.querySelector('#vrSend').onclick = () => openVradSend(current);
+  sheet.querySelector('#vrCancel').onclick = closeSheet;
 }
 $('sosBtn').onclick = () => {
   // A half-finished update (new page, older helper file) would make this fail silently.
@@ -1245,7 +1400,9 @@ function showReview(found, dates, photos){
 // ---------- add by hand ----------
 $('manualBtn').onclick = () => {
   const sheet = openSheet();
-  sheet.innerHTML = '<h3>Add by hand</h3><label class="field"><span>Exam</span><select id="mKey"></select></label><div class="row2"><label class="field"><span>Note (optional)</span><input id="mNote" type="text" placeholder="e.g. accession or exam name"></label><label class="field"><span>Count</span><input id="mQty" type="number" min="1" value="1" inputmode="numeric"></label></div><div class="sheet-actions"><button class="btn btn-quiet" id="mCancel">Cancel</button><button class="btn btn-primary" id="mAdd">Add</button></div>';
+  sheet.innerHTML = '<h3>Add by hand</h3><div class="sub" id="mMode"></div><label class="field"><span>Exam</span><select id="mKey"></select></label><div class="row2"><label class="field"><span>Note (optional)</span><input id="mNote" type="text" placeholder="e.g. accession or exam name"></label><label class="field"><span>Count</span><input id="mQty" type="number" min="1" value="1" inputmode="numeric"></label></div><div class="sheet-actions"><button class="btn btn-quiet" id="mCancel">Cancel</button><button class="btn btn-primary" id="mAdd">Add</button></div>';
+  { const v = vradActive(), m = sheet.querySelector('#mMode');
+    m.textContent = v && localDay(v.s) === current ? 'VRAD ' + vradOpt(v.k).label + ' is on: exams that fit it go to VRAD (' + vradOpt(v.k).note + '). Anything else goes to your usual work.' : 'Goes to your usual work for ' + prettyDay(current) + '.'; }
   const sel = sheet.querySelector('#mKey');
   const groups = {};
   Object.keys(M.DEFAULT_POINTS).forEach(k => { const p = pointsFor(k); (groups[p] = groups[p]||[]).push(k); });
@@ -1260,7 +1417,7 @@ $('manualBtn').onclick = () => {
   addB.onclick = () => {
     const q = Math.max(1, parseInt(qty.value,10)||1);
     const target = state.days[current] = state.days[current] || [];
-    for(let i=0;i<q;i++) target.push({ exam: note.value.trim() || labelFor(sel.value), accession: '', akey: '', key: sel.value, points: pointsFor(sel.value), source: 'manual', at: Date.now() });
+    for(let i=0;i<q;i++) target.push({ exam: note.value.trim() || labelFor(sel.value), accession: '', akey: '', key: sel.value, points: pointsFor(sel.value), source: 'manual', at: Date.now(), ...(vradActive() && localDay(vradActive().s) === current ? { vrad: vradActive().k } : {}) });
     save(); closeSheet(); render(); toast('Added ' + q + ' · ' + pointsFor(sel.value)*q + ' pts');
   };
 };
@@ -1296,20 +1453,20 @@ const CHECKER_EMAIL = 'digproductivity@gmail.com';
 const checkerEmail = () => (state.checker || CHECKER_EMAIL).trim();
 function checkerReport(d){
   const who = state.schedule && state.schedule.name ? state.schedule.name : 'Reader';
-  const rows = dayRows(d).slice().sort((a, b) => (a.signed ? Number(a.signed.split(' ')[1]) + (a.signed.split(' ')[0] > d ? 1440 : 0) : 1e9) - (b.signed ? Number(b.signed.split(' ')[1]) + (b.signed.split(' ')[0] > d ? 1440 : 0) : 1e9));
+  const rows = shiftRows(d).slice().sort((a, b) => (a.signed ? Number(a.signed.split(' ')[1]) + (a.signed.split(' ')[0] > d ? 1440 : 0) : 1e9) - (b.signed ? Number(b.signed.split(' ')[1]) + (b.signed.split(' ')[0] > d ? 1440 : 0) : 1e9));
   const cat = (r) => r.key && r.key !== 'learned' && M.DEFAULT_POINTS[r.key] ? labelFor(r.key) : 'Not on the chart (' + (r.points||0) + ' pts, set by reader)';
-  const total = dayRows(d).reduce((t, r) => t + entryPts(r), 0) + hardwareOn(d) * M.HARDWARE_BONUS;
+  const total = shiftRows(d).reduce((t, r) => t + entryPts(r), 0) + hardwareOn(d) * M.HARDWARE_BONUS;
   const tg = targetOn(d), shifts = shiftsOn(d).join(', '), money = dayMoney(d);
   const lines = [];
   lines.push('DIG productivity: ' + who + ', ' + prettyDay(d) + ' (' + d + ')');
   lines.push('Schedule: ' + (shifts || 'not on the schedule') + (tg ? ' · target ' + tg.target : ' · day off'));
-  lines.push('Exams: ' + dayRows(d).length + ' · points: ' + total + (tg ? ' (' + (total - tg.target >= 0 ? '+' : '') + (total - tg.target) + ' vs target)' : ''));
+  lines.push('Exams: ' + shiftRows(d).length + ' · points: ' + total + (tg ? ' (' + (total - tg.target >= 0 ? '+' : '') + (total - tg.target) + ' vs target)' : ''));
   if(money){
     const hp = money.helper || 0, restDollars = money.dollars - hp * S.HELPER_RATE - (money.officeXray || 0) * S.OFFICE_XRAY - (money.officeUs || 0) * S.OFFICE_US_RATE;
     if(money.off) lines.push('Day off: ' + money.paid + ' pts at $' + S.OFF_RATE + ' = $' + restDollars);
     else lines.push('Bonus: ' + money.paid + ' pts over target at $' + S.BONUS_PER_POINT + (money.sos ? ' + ' + money.sos + ' SOS pts at $' + S.OFF_RATE : '') + ' = $' + restDollars + (money.past ? ' · ' + money.past + ' pts over the cap of ' + money.cap + ', not paid' : ''));
   }
-  const late = dayRows(d).filter(r => r.late && !officeKind(r)).length;
+  const late = shiftRows(d).filter(r => r.late && !officeKind(r)).length;
   const sosT = sosTimes(d).map(x => clockOf(x.s) + '–' + (x.e ? clockOf(x.e) : 'now')).join(', ');
   const offT = officeTimes(d).map(x => clockOf(x.s) + '–' + (x.e ? clockOf(x.e) : 'now')).join(', ');
   if(money && (money.officeXray || money.officeUs)) lines.push('Office PF / US (' + offT + '): ' + money.officeXray + ' X-rays at $' + S.OFFICE_XRAY + ' = $' + money.officeXray * S.OFFICE_XRAY + ' · ' + money.officeUs + ' US pts at $' + S.OFFICE_US_RATE + ' = $' + money.officeUs * S.OFFICE_US_RATE + ' (no late point) · day total $' + money.dollars);
@@ -1322,7 +1479,7 @@ function checkerReport(d){
   lines.push('');
   lines.push('By category:');
   const by = {};
-  dayRows(d).forEach(r => { const c = cat(r); by[c] = by[c] || { n: 0, p: 0 }; by[c].n++; by[c].p += entryPts(r); });
+  shiftRows(d).forEach(r => { const c = cat(r); by[c] = by[c] || { n: 0, p: 0 }; by[c].n++; by[c].p += entryPts(r); });
   Object.keys(by).sort((a, b) => by[b].p - by[a].p).forEach(c => lines.push('  ' + by[c].n + ' × ' + c + ' = ' + by[c].p + ' pts'));
   lines.push('');
   lines.push('Each exam (time signed · category · points):');
@@ -1330,12 +1487,13 @@ function checkerReport(d){
     const t = r.signed ? (r.signed.split(' ')[0] !== d ? prettyDay(r.signed.split(' ')[0]).slice(0, 3) + ' ' : '') + clockText(Number(r.signed.split(' ')[1])) : 'time not read';
     lines.push('  ' + t + ' · ' + cat(r) + ' · ' + entryPts(r) + (r.late && !officeKind(r) ? ' (incl. late +' + M.LATE_BONUS + ')' : '') + (r.source === 'manual' ? ' · added by hand' : '') + (officeKind(r) && !tg ? ' · office ' + (officeKind(r) === 'xray' ? '$' + S.OFFICE_XRAY : 'US') : isHelper(d, r.signed) ? ' · helper' : isSos(d, r.signed) ? ' · SOS' : ''));
   });
+  if(vradRows(d).length) lines.push('', 'VRAD work this day (' + vradRows(d).length + ' exams) is sent separately, to the VRAD tabs.');
   lines.push('');
   lines.push('No patient names or accession numbers are included. Sent from DIG Ledger.');
   const csv = [['date','reader','time_signed','category','points','late','source','sos','helper','office'].join(',')].concat(rows.map(r => [d, who, r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', cat(r), entryPts(r), r.late && !officeKind(r) ? 'yes' : '', r.source || '', isSos(d, r.signed) && !isHelper(d, r.signed) ? 'yes' : '', isHelper(d, r.signed) ? 'yes' : '', !tg && officeKind(r) ? officeKind(r) : ''].map(csvCell).join(',')));
   if(hardwareOn(d)) csv.push([d, who, '', 'Spine CT hardware x' + hardwareOn(d), hardwareOn(d) * M.HARDWARE_BONUS, '', 'manual'].map(csvCell).join(','));
   // The same day, as data for Lisa's Google Sheet.
-  const payload = { who, day: d, summary: { shift: shifts, target: tg ? tg.target : null, exams: dayRows(d).length, points: total,
+  const payload = { who, day: d, summary: { shift: shifts, target: tg ? tg.target : null, exams: shiftRows(d).length, points: total,
       over: tg ? total - tg.target : 0, paidPts: money && !money.off ? money.paid : 0, offPts: money && money.off ? money.paid : 0, past: money && !money.off ? money.past : 0,
       dollars: money ? money.dollars : 0, late, hardware: hardwareOn(d), sosPts: money ? money.sos || 0 : 0, sosTimes: sosT, helperPts: money ? money.helper || 0 : 0,
       officeXrays: money ? money.officeXray || 0 : 0, officeUsPts: money ? money.officeUs || 0 : 0, officeTimes: offT },
@@ -1359,13 +1517,16 @@ async function sendToSheet(payload){
 (function sheetSetupFromLink(){
   const h = new URLSearchParams(location.hash.slice(1));
   // A link ending in #code=XXXX sets up Lisa's built-in sheet; #sheet=...&code=... a different one.
-  if(!h.get('code')) return;
+  const vr = h.get('vrad');
+  if(vr && /^https:\/\/script\.google(usercontent)?\.com\//.test(vr)){ state.vradSheetUrl = vr; save(); if(!h.get('code')) setTimeout(() => toast('The VRAD sheet is set up on this phone'), 600); }
+  if(!h.get('code')){ if(vr) history.replaceState(null, '', location.pathname + location.search); return; }
   const url = h.get('sheet');
   if(!url || /^https:\/\/script\.google(usercontent)?\.com\//.test(url)){ if(url && url !== SHEET_URL) state.sheetUrl = url; state.sheetCode = h.get('code').trim(); save(); setTimeout(() => toast('Lisa\'s sheet is set up on this phone'), 600); }
   history.replaceState(null, '', location.pathname + location.search);
 })();
 onKey($('sendDay'), () => {
   if(!dayRows(current).length) return toast('Nothing logged on this day yet.');
+  if(!shiftRows(current).length) return openVradSend(current);
   const d = current, rep = checkerReport(d), sheet = openSheet();
   const fname = 'dig-productivity-' + rep.who.replace(/\W+/g, '-') + '-' + d + '.csv';
   sheet.innerHTML = '<h3>Send file to Lisa</h3><div class="sub">To <b id="ckTo"></b> <button id="ckCopy" style="background:none;border:none;color:var(--teal);font-weight:600;padding:0 4px">Copy</button></div>' +
@@ -1402,6 +1563,60 @@ onKey($('sendDay'), () => {
   sheet.querySelector('#ckMail').onclick = () => { mark(); location.href = 'mailto:' + encodeURIComponent(checkerEmail()) + '?subject=' + encodeURIComponent(rep.subject) + '&body=' + encodeURIComponent(rep.text); closeSheet(); };
   sheet.querySelector('#ckCancel').onclick = closeSheet;
 });
+
+// ---------- sending VRAD work: its own report and its own sheet ----------
+// Lisa's sheet takes VRAD work in its own tabs; a separate VRAD sheet can be set in Settings instead.
+const vradSheetUrl = () => state.vradSheetUrl || sheetUrl();
+function vradReport(d){
+  const who = state.schedule && state.schedule.name ? state.schedule.name : 'Reader';
+  const mins = (r) => r.signed ? Number(r.signed.split(' ')[1]) + (r.signed.split(' ')[0] > d ? 1440 : 0) : 1e9;
+  const rows = vradRows(d).slice().sort((a, b) => mins(a) - mins(b));
+  const cat = (r) => r.key && r.key !== 'learned' && M.DEFAULT_POINTS[r.key] ? labelFor(r.key) : 'Not on the chart (' + (r.points||0) + ' pts, set by reader)';
+  const time = (r) => r.signed ? clockText(Number(r.signed.split(' ')[1])) : 'added by hand';
+  const pay = vradPay(d), tot = pay.reduce((t, b) => t + b.dollars, 0);
+  const times = (k) => vradTimes(d).filter(x => x.k === k).map(x => clockOf(x.s) + '–' + (x.e ? clockOf(x.e) : 'now')).join(', ');
+  const lines = ['DIG VRAD: ' + who + ', ' + prettyDay(d) + ' (' + d + ')', ''];
+  pay.forEach(b => lines.push(b.o.label + (times(b.o.k0) ? ' (' + times(b.o.k0) + ')' : '') + ': ' + vradWhat(b) + ' = $' + b.dollars));
+  lines.push('VRAD total: $' + tot, '', 'Each exam (time signed · option · category · points · pay):');
+  rows.forEach(r => lines.push('  ' + time(r) + ' · ' + vradBasket(r).label + ' · ' + cat(r) + ' · ' + entryPts(r) + (r.late && !vradFlat(r) ? ' (incl. late +' + M.LATE_BONUS + ')' : '') + ' · $' + vradDollars(r)));
+  lines.push('', 'No patient names or accession numbers are included. Sent from DIG Ledger.');
+  const csv = [['date','reader','option','time_signed','category','points','late','pay','source'].join(',')].concat(rows.map(r =>
+    [d, who, vradBasket(r).label, r.signed ? time(r) : '', cat(r), entryPts(r), r.late && !vradFlat(r) ? 'yes' : '', vradDollars(r), r.source || ''].map(csvCell).join(',')));
+  const payload = { who, vday: d, vrad: true,
+    options: pay.map(b => ({ option: b.o.label, times: times(b.o.k0), exams: b.n, points: b.pts, rate: b.o.rate, per: b.o.each || 'point', dollars: b.dollars })),
+    rows: rows.map(r => ({ time: r.signed ? time(r) : '', option: vradBasket(r).label, category: cat(r), points: entryPts(r), late: !!r.late && !vradFlat(r), dollars: vradDollars(r), source: r.source || '' })) };
+  return { subject: 'DIG VRAD: ' + who + ', ' + d + ' · $' + tot, text: lines.join('\n'), csv: csv.join('\n') + '\n', who, payload };
+}
+async function sendToVradSheet(payload){
+  const res = await fetch(vradSheetUrl(), { method: 'POST', body: JSON.stringify(Object.assign({ code: state.sheetCode }, payload)) });
+  let out = null; try{ out = await res.json(); }catch(e){}
+  if(!out) throw new Error('No answer from the sheet');
+  if(!out.ok && out.error === 'bad') throw new Error('The sheet\'s script is older than VRAD. Paste the new Code.gs into it and deploy a new version (see SETUP.md).');
+  if(!out.ok) throw new Error(out.error === 'nocode' ? 'The VRAD sheet has no group code saved yet (Apps Script → Project Settings → Script properties: GROUP_CODE).' : out.error === 'code' ? 'The VRAD sheet didn\'t accept the group code. Check it matches GROUP_CODE in its script properties.' : 'The VRAD sheet said: ' + out.error);
+}
+function openVradSend(d){
+  if(!vradRows(d).length) return toast('No VRAD work on ' + prettyDay(d) + ' yet.');
+  const rep = vradReport(d), sheet = openSheet(), canSheet = !!(vradSheetUrl() && state.sheetCode);
+  const fname = 'dig-vrad-' + rep.who.replace(/\W+/g, '-') + '-' + d + '.csv';
+  sheet.innerHTML = '<h3>Send VRAD work · ' + prettyDay(d) + '</h3><div style="font-size:13.5px"><b>This is exactly what gets sent.</b> No patient names or accession numbers. Your shift work is sent separately.</div>' +
+    '<pre id="vsText" style="white-space:pre-wrap;font-size:12.5px;background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:10px;max-height:40vh;overflow:auto;margin:0"></pre>' +
+    (canSheet ? '<button class="btn btn-primary" id="vsSheet">Send to Lisa\'s sheet (VRAD tabs)</button>' : '<div style="font-size:13px;color:var(--muted)">To send straight to Lisa\'s sheet, enter the sheet group code in Settings.</div>') +
+    '<div class="sheet-actions"><button class="btn btn-quiet" id="vsMail">Email text only</button><button class="btn ' + (canSheet ? 'btn-quiet' : 'btn-primary') + '" id="vsFile">Send file</button></div><div class="links"><button id="vsCancel">Cancel</button></div>';
+  sheet.querySelector('#vsText').textContent = rep.text;
+  const mark = () => { state.vradSent = state.vradSent || {}; state.vradSent[d] = Date.now(); save(); };
+  if(canSheet) sheet.querySelector('#vsSheet').onclick = async (ev) => {
+    const b = ev.currentTarget; b.disabled = true; b.textContent = 'Sending…';
+    try{ await sendToVradSheet(rep.payload); mark(); closeSheet(); render(); toast('Sent to the VRAD tabs. Sending this day again replaces it.'); }
+    catch(e){ b.disabled = false; b.textContent = 'Send to Lisa\'s sheet (VRAD tabs)'; toast((e && e.message && !/fetch|network|load/i.test(e.message) ? e.message : 'Could not reach the VRAD sheet (no internet?).') + ' You can send the file instead.'); }
+  };
+  sheet.querySelector('#vsFile').onclick = () => {
+    mark();
+    try{ navigator.clipboard.writeText(checkerEmail()).then(() => toast('Lisa\'s address is copied: paste it into To'), () => {}); }catch(e){}
+    shareFile(fname, rep.csv, 'text/csv', { title: rep.subject, text: rep.text }).finally(closeSheet);
+  };
+  sheet.querySelector('#vsMail').onclick = () => { mark(); location.href = 'mailto:' + encodeURIComponent(checkerEmail()) + '?subject=' + encodeURIComponent(rep.subject) + '&body=' + encodeURIComponent(rep.text); closeSheet(); };
+  sheet.querySelector('#vsCancel').onclick = closeSheet;
+}
 
 // ---------- settings ----------
 // Merge a parsed schedule into what's stored. A newer export replaces the dates it covers and keeps everything else.
@@ -1497,6 +1712,7 @@ $('settingsBtn').onclick = () => {
       i.oninput = () => { set(i.value.trim()); save(); };
       i.onchange = () => { set(i.value.trim()); save(); }; l.append(t, i); h.parentNode.insertBefore(l, h); };
     field('Lisa\'s sheet address', sheetUrl(), v => { if(v && v !== SHEET_URL) state.sheetUrl = v; else delete state.sheetUrl; }, 'url');
+    field('Separate VRAD sheet (optional)', state.vradSheetUrl, v => { if(v) state.vradSheetUrl = v; else delete state.vradSheetUrl; }, 'url');
     field('Sheet group code', state.sheetCode, v => { if(v) state.sheetCode = v; else delete state.sheetCode; }); }
   const pt = sheet.querySelector('#pt');
   Object.keys(M.DEFAULT_POINTS).sort((a,b)=>pointsFor(a)-pointsFor(b)).forEach(k => {

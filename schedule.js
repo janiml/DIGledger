@@ -178,7 +178,7 @@
       const xr = items.filter(it => it.office === 'xray'), us = items.filter(it => it.office === 'us');
       const officeXray = xr.length, officeXrayPts = xr.reduce((s, it) => s + (it.pts || 0), 0), officeUs = us.reduce((s, it) => s + (it.pts || 0), 0);
       const rest = dayPay(items.filter(it => !it.office), target, shift, day, cap);
-      return Object.assign(rest, { officeXray, officeUs, total: rest.total + officeXrayPts + officeUs,
+      return Object.assign(rest, { officeXray, officeXrayPts, officeUs, total: rest.total + officeXrayPts + officeUs,
         dollars: rest.dollars + officeXray * OFFICE_XRAY + officeUs * OFFICE_US_RATE });
     }
     const helper = items.reduce((s, it) => s + (it.helper ? it.pts || 0 : 0), 0);

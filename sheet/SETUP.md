@@ -50,3 +50,13 @@ No patient names and no accession numbers are ever sent.
 
 Use **Deploy → Manage deployments → edit (pencil) → Version: New version → Deploy**. This
 keeps the same web address, so the phones don't need updating.
+
+## VRAD work
+
+VRAD work (ER/INPT, Free Rad, Office PF, Office US/CT/MR, Mammo, Back Up) goes to this same
+sheet, in its own tabs: **VRAD Days** (one row per day per option), **VRAD Months**, and
+**VRAD <name>** (one row per exam). Nothing extra to set up: when `Code.gs` is updated, paste
+the new version over the old one, then **Deploy → Manage deployments → (pencil) Edit →
+Version: New version → Deploy**. The Web app URL stays the same and GROUP_CODE stays as it is.
+
+On a phone, after VRAD work, tap **VRAD → Send VRAD work → Send to the VRAD sheet**.
