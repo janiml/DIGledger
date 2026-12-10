@@ -14,7 +14,7 @@
   // Helper shift: 6-9 pm on Saturday, Sunday and holidays, signed up for separately (with its own flat fee,
   // paid outside the app). Every point signed in those hours pays HELPER_RATE, kept apart from
   // the rest of the day: it doesn't count toward the target, the cap, the off-day rate or SOS.
-  const HELPER_RATE = 5, HELPER_FROM = 18 * 60, HELPER_TO = 21 * 60;
+  const HELPER_RATE = 7, HELPER_FROM = 18 * 60, HELPER_TO = 21 * 60;
   // Office PF / US, on a day off, for exams signed while it's switched on: each X-ray pays a flat
   // OFFICE_XRAY, ultrasound points pay OFFICE_US_RATE, neither gets the late point. Other exams in
   // that window pay the usual off-day rate.
