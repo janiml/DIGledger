@@ -379,7 +379,10 @@
     // "USABDOMEN", "NMHEPATOBILIARY", "CTLUNG", "FLFLUOROSCOPY", "IRCVC": split the modality off.
     u = u.replace(/(^|[^A-Z])(CT|MR|US|NM|FL|IR|MG|MM|VUC)(?=(ABD|ANGIO|BREAST|BRAIN|CHEST|IAC|CERV|CVC|DUPLEX|ELBOW|ESOPH|EXTREM|FLUORO|GUIDED|HEAD|HEPATO|KNEE|LUMBAR|LUNG|NECK|PELVI|RENAL|SCREEN|SHOULDER|SOFT|SPINE|THORA|THYROID|UPPER|VENOUS|BARIUM|BONE|CAROTID|DOPPLER|PARACENT|BIOPSY|DRAIN|TUNNEL|PORT|PICC|LOWER|OB|SCROT|TESTI|UTER|RETRO|TRANS|AORTA|STROKE|ORBIT|FACE|SINUS|PET)[A-Z]{0,30})/g, '$1$2 ');
     u = u.replace(/\b[A-Z]{10,}\b/g, unglue);
-    return u.replace(/(^|[^A-Z])[X*%A]R(?=(CHEST|FOOT|HAND|KNEE|WRIST|ANKLE|HIP|SHOULDER|ELBOW|SPINE|PELVIS|ABD|KUB|FEMUR|TIB|HUMER|FOREARM|FINGER|TOE|SKULL|RIB|NECK|SINUS|FACE)|\b)/g, '$1XR ');
+    // CR (computed radiography) is an X-ray too. Bold dark-mode text runs it into the next word:
+    // "CRCHEST", "CRKUB", "CRLEFT SHOULDER", "CRC SPINE", "CRL SPINE".
+    u = u.replace(/(^|[^A-Z])CR(?=[CLT] ?SPINE|SI ?JOINT)/g, '$1XR ').replace(/(^|[^A-Z])CRU?(?:L|U)EFT\b/g, '$1XR LEFT');
+    return u.replace(/(^|[^A-Z])[X*%AC]R(?=(CHEST|FOOT|HAND|KNEE|WRIST|ANKLE|HIP|SHOULDER|ELBOW|SPINE|PELVIS|ABD|KUB|FEMUR|TIB|HUMER|FOREARM|FINGER|TOE|SKULL|RIB|NECK|SINUS|FACE|LEFT|RIGHT|BILAT|SACRUM|COCCYX|CLAVICLE|SCAPULA|STERNUM|HEEL|CALCAN|BONE)|\b)/g, '$1XR ');
   }
   // An exam name at the start of a row: a modality word followed by a real word.
   const EXAM_START = /(?:^|[^A-Z])((?:CTA|CT|MRI|MRA|MR|US|VUC|MM|MG|XR|DXA|DEXA|NM|PET|FL|IR)\s+)(?=[A-Z<]{2,})/;
@@ -413,17 +416,24 @@
       const blurry = '0/0/' + y;
       if (!/[147]/.test(P[0]) || Number(mo) > 12) return blurry;
       const sep = /[\/179|]/;
-      const day = sep.test(P[2]) ? P.slice(3, -1) : P.slice(2, -1);
-      if (!sep.test(P[P.length - 1]) || !/^\d{1,2}$/.test(day) || Number(day) < 1 || Number(day) > 31) return blurry;
+      const ok = (d) => /^\d{1,2}$/.test(d) && Number(d) >= 1 && Number(d) <= 31;
+      let day = sep.test(P[2]) ? P.slice(3, -1) : P.slice(2, -1);
+      // "12712026": the first slash was lost, not read as a 7 ("12" "7" "1" "2026").
+      if (!ok(day) && sep.test(P[2])) day = P.slice(2, -1);
+      if (!sep.test(P[P.length - 1]) || !ok(day)) return blurry;
       return mo + '/' + Number(day) + '/' + y;
-    });
+    })
+      // "1202026 5:20pm": both slashes lost. Keep the month and the time; a 0 day becomes blurry.
+      .replace(/(?<![\d\/])(1[0-2])(\d)(20\d{2})(?=\s*\d{1,2}[:.]\d{2})/g, '$1/$2/$3')
+      // "12/7/2026526 pm", "12/7/2026 533pm": the time's colon was lost.
+      .replace(/(\/20\d{2})\s*([1-9]|1[0-2])([0-5]\d)\s*([AaPp])\.?\s*[Mm]\b/g, '$1 $2:$3 $4m');
   }
 
   function stampsIn(s) {
     s = fixDates(s);
     return [...String(s).matchAll(DATE_TIME)].map(m => ({ d: isoDate(m), t: clock(m[4], m[5], m[6]),
         marked: !!m[6] || (m[4] != null && (Number(m[4]) > 12 || Number(m[4]) === 0 || /^0\d/.test(m[4]))) }))
-      .map(x => /-00-00$/.test(x.d) ? Object.assign(x, { d: '?' }) : x).filter(x => x.d === '?' || validIso(x.d))
+      .map(x => /-00-00$|-\d\d-00$|-00-\d\d$/.test(x.d) ? Object.assign(x, { d: '?' }) : x)   // a 0 day or month ("12/0/2026": a dim 9) is a blurry date; keep its time.filter(x => x.d === '?' || validIso(x.d))
       .sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : (a.t ?? -1) - (b.t ?? -1));
   }
 
@@ -465,8 +475,19 @@
     const firstExam = hdr >= 0 ? hdr + 1 : (firstRow >= 0 ? Math.max(0, firstRow - 1) : 0);
     if (firstRow < 0 && hdr >= 0) firstRow = hdr + 1;
     // A blurry filter date ('?') says nothing about the day.
-    const headDates = stampsIn(lines.slice(0, firstRow < 0 ? lines.length : firstRow).join('\n')).map(s => s.d).filter(d => d !== '?');
-    let listDate = headDates.length && headDates.every(d => d === headDates[0]) ? headDates[0] : null;
+    // The header's date filter names the list's day only when it is one day. The "262 Reports / 308
+    // Exams (11/18 - 12/9)" summary line counts only when both its dates read and are the same day.
+    const headLines = lines.slice(0, firstRow < 0 ? lines.length : firstRow);
+    const isSum = (l) => /REPORTS?\s*\/|EXAMS\s*\(/i.test(l);
+    const headDates = stampsIn(headLines.filter(l => !isSum(l)).join('\n')).map(s => s.d).filter(d => d !== '?');
+    const sumDates = stampsIn(headLines.filter(isSum).join('\n')).map(s => s.d).filter(d => d !== '?');
+    if (sumDates.length >= 2 && sumDates.every(d => d === sumDates[0])) headDates.push(sumDates[0]);
+    // A Start/End Date filter is a range: it names the day only when both dates read and match. With
+    // just one read, it might be the start; keep it aside and check it against the rows below.
+    const ranged = /START\s*DA|END\s*DA/i.test(headLines.join(' '));
+    const same = headDates.length && headDates.every(d => d === headDates[0]);
+    let listDate = same && (!ranged || headDates.length >= 2) ? headDates[0] : null;
+    const listMaybe = same && !listDate ? headDates[0] : null;
     const dateCounts = {};
     for (let i = 0; i < lines.length; i++) {
       if (used.has(i)) continue;
@@ -483,11 +504,13 @@
         if (i < firstExam || CATEGORY.test(L) || CATEGORY_XR.test(L)) continue;
         const m = L.match(EXAM_START);
         if (!m || m.index > 30) continue;
-        if (!/(ABD|ANGIO|BREAST|BRAIN|HEAD|CHEST|SPINE|NECK|PELV|RENAL|KIDNEY|THYROID|LUNG|KNEE|HIP|FOOT|HAND|WRIST|ANKLE|SHOULDER|ELBOW|KUB|FLUORO|ESOPH|BARIUM|GI\b|HEPATO|BONE|CAROTID|VENOUS|DOPPLER|EXTREM|SOFT|SCROT|UTER|OB\b|ORBIT|FACE|SINUS|AORTA|STROKE|MAMMO|SCREEN|BIOPSY|DRAIN|THORA|PARACENT|CVC|PICC|PORT|TUNNEL)/.test(L.slice(m.index, m.index + 60))) continue;
         const start = m.index + m[1].length;
         const rest = L.slice(start);
         const cut = rest.search(/\s{2,}|\s[-—–=_]*\S*\d\S{4,}|\sCOMPLETE\b|\sADDEND|\s\d{1,2}\/\d/);
         const end = start + (cut < 0 ? rest.length : cut);
+        // The exam itself must name a body part; one further along the line belongs to another column
+        // ("CR NC   7167759   1G - BREAST" is icons, an MRN and a category, not an exam).
+        if (!/(ABD|ANGIO|BREAST|BRAIN|HEAD|CHEST|SPINE|NECK|PELV|RENAL|KIDNEY|THYROID|LUNG|KNEE|HIP|FOOT|HAND|WRIST|ANKLE|SHOULDER|ELBOW|KUB|FLUORO|ESOPH|BARIUM|GI\b|HEPATO|BONE|CAROTID|VENOUS|DOPPLER|EXTREM|SOFT|SCROT|UTER|OB\b|ORBIT|FACE|SINUS|AORTA|STROKE|MAMMO|SCREEN|BIOPSY|DRAIN|THORA|PARACENT|CVC|PICC|PORT|TUNNEL)/.test(L.slice(m.index, Math.max(end, m.index + 24)))) continue;
         // The accession may sit on the next line on a tilted photo.
         const nx = (lines[i + 1] || '').toUpperCase(), nacc = nx.match(ACCESSION);
         if (nacc && !EXAM_START.test(nx.slice(0, nacc.index)) && !/[A-Z]{3,}/.test(nx.slice(0, nacc.index).replace(/\b(COMPLETE|SIGNED|STAT|NORMAL)\b/g, ''))) {
@@ -526,6 +549,11 @@
       }
       let unreadable = false, partial = false;
       // An angiogram whose "CT" was clipped off the edge of the photo.
+      // A tomo mammogram whose "MG" blurred ("1G", "14G", "£36 TOMO MAMIO SCREENING").
+      const tomo = /\bT[O0][MNL][O0]\s*(?:MA[MNIL1O0S]{1,5}O|[A-Z]{3,7}(?=\s+(?:SCREEN|UNILAT|BILAT|DIAG)))\b/;
+      if (!mod && tomo.test(tail)) {
+        tail = 'MG ' + tail.slice(tail.search(tomo)).replace(tomo, 'TOMO MAMMO'); mod = tail.match(MODALITY_START);
+      }
       if (!mod && /^\W*ANGIO\b/.test(tail.trim())) { tail = 'CT ' + tail.trim().replace(/\bMECK\b/g, 'NECK'); mod = tail.match(MODALITY_START); partial = true; }
       if (!mod) {
         // The accession is clear but the exam name isn't. Keep the row (so it isn't silently lost)
@@ -554,6 +582,9 @@
       // is the exam date. Put them in that order whatever their times say.
       const s1 = stampsIn(line.slice(acc.index + acc[0].length)), s2 = stampsIn(nextLine);
       if (s1.length === 1 && s2.length === 1 && (s2[0].d === '?' || s1[0].d === '?' || s2[0].d <= s1[0].d)) stamps = [s2[0], s1[0]];
+      // The signed date reads earlier than the exam date ("12/7" as "12/1"): it's a misread. It was
+      // signed no earlier than the exam, so take the exam's date with the signed time.
+      else if (s1.length === 1 && s2.length === 1 && s1[0].t != null && daysBetween(s1[0].d, s2[0].d) <= 10) stamps = [s2[0], Object.assign({}, s1[0], { d: s2[0].d })];
       let examDate = null, signedDate = null, signedTime = null, oneDate = false, halfTime = null;
       if (stamps.length > 1) {
         // Both dates on the row: the earlier is the exam, the later is when it was signed.
@@ -576,6 +607,11 @@
           const loose = wide.toUpperCase().replace(/\d{1,2}[:.]\d{2}\s*[AP]\.?M\b/g, ' ').match(/(?:^|\s)([AP])\.?M(?=\s|$)/);
           if (loose) { let hh = Math.floor(signedTime / 60) % 12; if (loose[1] === 'P') hh += 12; signedTime = hh * 60 + signedTime % 60; }
           else { halfTime = (Math.floor(signedTime / 60) % 12) * 60 + signedTime % 60; signedTime = null; }
+        }
+        // No am/pm: an exam done at 2:56 pm wasn't signed at 6:55 am the same day, so it's 6:55 pm.
+        const ex = stamps[0];
+        if (halfTime != null && stamps.length > 1 && ex.t != null && ex.marked && (ex.d === signedDate || signedDate === '?') && halfTime < ex.t && halfTime + 720 >= ex.t) {
+          signedTime = halfTime + 720; halfTime = null;
         }
       } else if (stamps.length === 1) {
         // One date on the row is the exam date; the list's date filter is the day it was signed.
@@ -601,6 +637,18 @@
         if (fit.length && (hi != null || lo != null)) r.signedTime = fit.sort((a, b) => gap(a) - gap(b))[0];
       } else if (hi != null && lo != null && hi >= lo && hi - lo <= 20) { r.signedTime = lo; r.timeGuess = true; }
     });
+    // The lone filter date is the list's day only if no row was signed after it and a row was signed
+    // on it or the day before (a start date sits weeks earlier than the rows).
+    if (listMaybe) {
+      const ds = []; rows.forEach(r => { for (const d of [r.examDate, r.signedDate]) if (d && d !== '?') ds.push(d); });
+      if (ds.length && ds.every(d => d <= listMaybe) && ds.some(d => daysBetween(d, listMaybe) <= 1)) {
+        listDate = listMaybe;
+        rows.forEach(r => {
+          if (!r.signedDate) r.signedDate = listDate;
+          else if (r.oneDate && r.examDate && r.examDate !== '?' && r.examDate <= listDate) { r.signedDate = listDate; r.oneDate = false; r.signedTime = null; }
+        });
+      }
+    }
     // No date can be after today: repair misread future dates against the date the other rows show.
     {
       const c = {}; let ref = null, bn = 0;
