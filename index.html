@@ -310,7 +310,9 @@ const VRAD = [
   { k: 'er', label: 'ER/INPT', note: 'Usual points, ' + '$10 a point', rate: 10, fits: () => true },
   { k: 'free', label: 'Free Rad', note: 'CT and MR, $10 a point', rate: 10, fits: (r) => CT_MR.test(r.key || '') },
   { k: 'pf', label: 'Office PF', note: 'X-rays, $7 each', rate: 7, each: 'X-ray', fits: (r) => OFFICE_XRAY_KEYS.includes(r.key) },
-  { k: 'office', label: 'Office US/CT/MR', note: 'Usual points, $10 a point, no cap', rate: 10, fits: (r) => /^us_/.test(r.key || '') || CT_MR.test(r.key || '') },
+  { k: 'office', label: 'Office US/CT/MR', note: 'US $5 a point, CT/MR $10 a point, no cap', rate: 10, fits: (r) => /^us_/.test(r.key || '') || CT_MR.test(r.key || ''),
+    // Ultrasound and CT/MR pay differently, so they're two baskets.
+    part: (r) => /^us_/.test(r.key || '') ? { k: 'office_us', label: 'Office US', rate: 5 } : { k: 'office_ctmr', label: 'Office CT/MR', rate: 10 } },
   { k: 'mammo', label: 'Mammo', note: 'Screening mammos, $40 each', rate: 40, each: 'screen', fits: (r) => r.key === 'mammo_screening' },
   { k: 'backup', label: 'Back Up', note: 'Usual points, $5 a point', rate: 5, fits: () => true },
 ];
@@ -335,13 +337,28 @@ const vradIn = (r, w) => { if(vradKind(r) !== w.k) return false; const end = (w.
 const shiftRows = (d) => dayRows(d).filter(r => !vradKind(r));
 // Options paid per exam (X-rays, screens) pay a flat amount: no late point.
 const vradFlat = (r) => { const o = vradOpt(vradKind(r)); return !!(o && o.each); };
-const vradDollars = (r) => { const o = vradOpt(vradKind(r)); return !o ? 0 : o.each ? o.rate : entryPts(r) * o.rate; };
-// The day's VRAD work by option, in the order of VRAD: [{ o, n, pts, dollars }].
+// The pay basket a VRAD exam falls in: its option, or part of it (Office US vs Office CT/MR).
+const vradBasket = (r) => { const o = vradOpt(vradKind(r)); if(!o) return null; return o.part ? Object.assign({ k0: o.k }, o.part(r)) : { k0: o.k, k: o.k, label: o.label, rate: o.rate, each: o.each }; };
+const vradDollars = (r) => { const b = vradBasket(r); return !b ? 0 : b.each ? b.rate : entryPts(r) * b.rate; };
+// The day's VRAD work by basket, in the order of VRAD: [{ o: { k, k0, label, rate, each }, n, pts, dollars }].
 function vradPay(d){
-  const by = {};
-  vradRows(d).forEach(r => { const k = vradKind(r); const b = by[k] || (by[k] = { o: vradOpt(k), n: 0, pts: 0, dollars: 0 }); b.n++; b.pts += entryPts(r); b.dollars += vradDollars(r); });
-  return VRAD.filter(o => by[o.k]).map(o => by[o.k]);
+  const by = {}, order = [];
+  vradRows(d).forEach(r => { const o = vradBasket(r); let b = by[o.k]; if(!b){ b = by[o.k] = { o, n: 0, pts: 0, dollars: 0 }; order.push(b); } b.n++; b.pts += entryPts(r); b.dollars += vradDollars(r); });
+  const idx = (b) => VRAD.findIndex(o => o.k === b.o.k0) * 10 + (/ctmr/.test(b.o.k) ? 1 : 0);
+  return order.sort((a, b) => idx(a) - idx(b));
 }
+// VRAD is for work outside the shift: no option starts during the reading shift's hours
+// (including last night's overnight shift running past midnight).
+function shiftAt(ms){
+  if(!state.schedule || !state.schedule.name) return null;
+  const d = localDay(ms), dt = new Date(ms), m = dt.getHours() * 60 + dt.getMinutes();
+  const own = S.readingShift(shiftsOn(d), state.targets);
+  if(own && m >= own.start * 60 && m < own.end * 60) return own;
+  const night = S.readingShift(shiftsOn(S.addDays(d, -1)), state.targets);
+  if(night && night.end > 24 && m < (night.end - 24) * 60) return night;
+  return null;
+}
+const hourText = (h) => clockText(Math.round((h % 24) * 60));
 const vradTimes = (d) => vradList().filter(x => localDay(x.s) === d);
 const vradWhat = (b) => b.o.each ? b.n + ' ' + b.o.each + (b.n === 1 ? '' : 's') + ' × ' + money(b.o.rate) : b.pts + ' pts × ' + money(b.o.rate);
 // ---------- helper shift: 6-9 pm weekends and holidays, $5 a point, marked with one tap for the day ----------
@@ -645,13 +662,15 @@ function openVrad(){
     '<details><summary style="cursor:pointer;color:var(--teal);font-weight:600">Add a time you forgot to start</summary><div style="display:grid;gap:8px;margin-top:10px"><label class="field"><span>Doing</span><select id="vrKind"></select></label><label class="field"><span>Started</span><input type="datetime-local" id="vrFrom"></label><label class="field"><span>Ended</span><input type="datetime-local" id="vrTo"></label><button class="btn btn-quiet" id="vrAdd">Add this time</button></div></details>' +
     '<div class="sheet-actions"><button class="btn btn-quiet" id="vrCancel">Close</button><button class="btn btn-primary" id="vrSend">Send VRAD work</button></div>';
   const nowEl = sheet.querySelector('#vrNow');
-  if(on){ const b = vradPay(localDay(on.s)).find(x => x.o.k === on.k);
-    nowEl.hidden = false; nowEl.textContent = vradOpt(on.k).label + ' on since ' + clockOf(on.s) + (b ? ' · ' + vradWhat(b) + ' = ' + money(b.dollars) : ' · nothing signed yet') + '. Tap it again to turn it off.'; }
+  if(on){ const bs = vradPay(localDay(on.s)).filter(x => x.o.k0 === on.k);
+    nowEl.hidden = false; nowEl.textContent = vradOpt(on.k).label + ' on since ' + clockOf(on.s) + (bs.length ? ' · ' + bs.map(b => vradWhat(b) + ' = ' + money(b.dollars)).join(' · ') : ' · nothing signed yet') + '. Tap it again to turn it off.'; }
   const opts = sheet.querySelector('#vrOpts');
   const tile = (label, note, isOn, fn) => { const b = document.createElement('button'); b.className = isOn ? 'on' : '';
     const t = document.createElement('b'), n = document.createElement('small'); t.textContent = label; n.textContent = isOn ? 'On · tap to turn off' : note; b.append(t, n); b.onclick = fn; opts.append(b); };
   VRAD.forEach(o => tile(o.label, o.note, !!(on && on.k === o.k), () => {
     if(on && on.k === o.k){ on.e = Date.now(); save(); render(); toast(o.label + ' ended at ' + clockOf(on.e)); openVradSend(localDay(on.s)); return; }
+    const sh = shiftAt(Date.now());
+    if(sh) return toast('VRAD is for work outside your shift. Your ' + titleCase(sh.assignment) + ' shift runs ' + hourText(sh.start) + '–' + hourText(sh.end) + '.');
     if(on) on.e = Date.now();
     vradList().push({ k: o.k, s: Date.now(), e: null }); save(); closeSheet(); render();
     toast(o.label + ' started. ' + o.note + ' for exams you sign from now.');
@@ -671,6 +690,7 @@ function openVrad(){
     const a = Date.parse(sheet.querySelector('#vrFrom').value), b = Date.parse(sheet.querySelector('#vrTo').value), k = ks.value;
     if(!(a < b)) return toast('The end has to be after the start.');
     if(b > Date.now() + 60000) return toast('The end can\'t be in the future.');
+    for(let t = a; t < b; t += 5 * 60000){ const sh = shiftAt(t); if(sh) return toast('That time overlaps your ' + titleCase(sh.assignment) + ' shift (' + hourText(sh.start) + '–' + hourText(sh.end) + '). VRAD is for work outside your shift.'); }
     vradList().push({ k, s: a, e: b }); save(); closeSheet(); render(); toast(vradOpt(k).label + ' ' + clockOf(a) + ' – ' + clockOf(b) + ' added');
   };
   sheet.querySelector('#vrSend').onclick = () => openVradSend(current);
@@ -1555,15 +1575,15 @@ function vradReport(d){
   const pay = vradPay(d), tot = pay.reduce((t, b) => t + b.dollars, 0);
   const times = (k) => vradTimes(d).filter(x => x.k === k).map(x => clockOf(x.s) + '–' + (x.e ? clockOf(x.e) : 'now')).join(', ');
   const lines = ['DIG VRAD: ' + who + ', ' + prettyDay(d) + ' (' + d + ')', ''];
-  pay.forEach(b => lines.push(b.o.label + (times(b.o.k) ? ' (' + times(b.o.k) + ')' : '') + ': ' + vradWhat(b) + ' = $' + b.dollars));
+  pay.forEach(b => lines.push(b.o.label + (times(b.o.k0) ? ' (' + times(b.o.k0) + ')' : '') + ': ' + vradWhat(b) + ' = $' + b.dollars));
   lines.push('VRAD total: $' + tot, '', 'Each exam (time signed · option · category · points · pay):');
-  rows.forEach(r => lines.push('  ' + time(r) + ' · ' + vradOpt(vradKind(r)).label + ' · ' + cat(r) + ' · ' + entryPts(r) + (r.late && !vradFlat(r) ? ' (incl. late +' + M.LATE_BONUS + ')' : '') + ' · $' + vradDollars(r)));
+  rows.forEach(r => lines.push('  ' + time(r) + ' · ' + vradBasket(r).label + ' · ' + cat(r) + ' · ' + entryPts(r) + (r.late && !vradFlat(r) ? ' (incl. late +' + M.LATE_BONUS + ')' : '') + ' · $' + vradDollars(r)));
   lines.push('', 'No patient names or accession numbers are included. Sent from DIG Ledger.');
   const csv = [['date','reader','option','time_signed','category','points','late','pay','source'].join(',')].concat(rows.map(r =>
-    [d, who, vradOpt(vradKind(r)).label, r.signed ? time(r) : '', cat(r), entryPts(r), r.late && !vradFlat(r) ? 'yes' : '', vradDollars(r), r.source || ''].map(csvCell).join(',')));
+    [d, who, vradBasket(r).label, r.signed ? time(r) : '', cat(r), entryPts(r), r.late && !vradFlat(r) ? 'yes' : '', vradDollars(r), r.source || ''].map(csvCell).join(',')));
   const payload = { who, day: d, vrad: true,
-    options: pay.map(b => ({ option: b.o.label, times: times(b.o.k), exams: b.n, points: b.pts, rate: b.o.rate, per: b.o.each || 'point', dollars: b.dollars })),
-    rows: rows.map(r => ({ time: r.signed ? time(r) : '', option: vradOpt(vradKind(r)).label, category: cat(r), points: entryPts(r), late: !!r.late && !vradFlat(r), dollars: vradDollars(r), source: r.source || '' })) };
+    options: pay.map(b => ({ option: b.o.label, times: times(b.o.k0), exams: b.n, points: b.pts, rate: b.o.rate, per: b.o.each || 'point', dollars: b.dollars })),
+    rows: rows.map(r => ({ time: r.signed ? time(r) : '', option: vradBasket(r).label, category: cat(r), points: entryPts(r), late: !!r.late && !vradFlat(r), dollars: vradDollars(r), source: r.source || '' })) };
   return { subject: 'DIG VRAD: ' + who + ', ' + d + ' · $' + tot, text: lines.join('\n'), csv: csv.join('\n') + '\n', who, payload };
 }
 async function sendToVradSheet(payload){
