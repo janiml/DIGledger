@@ -314,7 +314,7 @@ const VRAD = [
     // Ultrasound and CT/MR pay differently, so they're two baskets.
     part: (r) => /^us_/.test(r.key || '') ? { k: 'office_us', label: 'Office US', rate: 5 } : { k: 'office_ctmr', label: 'Office CT/MR', rate: 10 } },
   { k: 'mammo', label: 'Mammo', note: 'Screening mammos, $40 each', rate: 40, each: 'screen', fits: (r) => r.key === 'mammo_screening' },
-  { k: 'backup', label: 'Back Up', note: 'Usual points, $5 a point', rate: 5, fits: () => true },
+  { k: 'backup', label: 'Back Up', note: 'Usual points, $10 a point', rate: 10, fits: () => true },
 ];
 const vradOpt = (k) => VRAD.find(o => o.k === k) || null;
 const vradList = () => state.vrad || (state.vrad = []);
