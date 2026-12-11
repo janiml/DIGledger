@@ -270,6 +270,8 @@ const money = (n) => '$' + n.toLocaleString();
 // Sessions are kept as [{ s: start ms, e: end ms or null while on }].
 const sosList = () => state.sos || (state.sos = []);
 const sosActive = () => sosList().find(x => !x.e) || null;
+// SOS work is now logged as VRAD ER/INPT. Days already logged keep their SOS pay; an SOS left on is ended.
+if(state.sos) state.sos.forEach(x => { if(!x.e) x.e = Date.now(); });
 const holidayOn = (d) => { const all = state.schedule && state.schedule.all; if(!all) return false;
   for(const n in all){ const a = all[n][d]; if(a && a.some(x => /^\s*HOL\b/i.test(String(x)))) return true; } return false; };
 const signedMs = (signed) => { const [dd, m] = String(signed).split(' '); const [y, mo, da] = dd.split('-').map(Number); return new Date(y, mo - 1, da).getTime() + Number(m) * 60000; };
@@ -531,7 +533,7 @@ function renderSos(){
   const h = $('helperBtn'), hon = helperOn(current);
   h.classList.toggle('on', hon); h.textContent = hon ? 'Helper 6-9 ✓' : 'Helper 6-9';
   const vb = $('vradBtn'), von = vradActive();
-  vb.classList.toggle('on', !!(von || on)); vb.textContent = von ? 'VRAD: ' + vradOpt(von.k).label + ' · ' + clockOf(von.s) : on ? 'VRAD: SOS · ' + clockOf(on.s) : 'VRAD';
+  vb.classList.toggle('on', !!von); vb.textContent = von ? 'VRAD: ' + vradOpt(von.k).label + ' · ' + clockOf(von.s) : 'VRAD';
   const o = $('officeBtn'), oon = officeActive();
   o.classList.toggle('on', !!oon); o.textContent = oon ? 'Office PF / US on · ' + clockOf(oon.s) : 'Office PF / US';
   const w = $('helperWho'), wt = helperWhoText(current);
@@ -653,7 +655,7 @@ function openOffice(){
 }
 $('vradBtn').onclick = () => { try{ openVrad(); }catch(e){ toast('VRAD could not open: ' + (e && e.message || e)); } };
 function openVrad(){
-  const on = vradActive(), now = Date.now(), d = localDay(now), sosOn = sosActive();
+  const on = vradActive(), now = Date.now(), d = localDay(now);
   const sheet = openSheet();
   sheet.innerHTML = '<h3>VRAD</h3><div class="sub">For work outside your shift: a day off, or before or after hours. Pick what you\'re doing, do the work, send it in, then turn it off. Only exams signed while it\'s on count, and each option is paid and sent on its own (to the sheet\'s VRAD tabs), apart from your shift.</div>' +
     '<div class="shot-ok" style="font-size:14px" id="vrNow" hidden></div>' +
@@ -675,8 +677,7 @@ function openVrad(){
     vradList().push({ k: o.k, s: Date.now(), e: null }); save(); closeSheet(); render();
     toast(o.label + ' started. ' + o.note + ' for exams you sign from now.');
   }));
-  // SOS and the helper shift keep their own rules; they're started from here too.
-  tile('SOS', 'Help the on-call', !!sosOn, () => { closeSheet(); $('sosBtn').onclick(); });
+  // The helper shift keeps its own rules; it's marked from here too. (SOS work is ER/INPT now.)
   tile('Helper 6-9', 'Weekends and holidays, $7 a point', helperOn(current), () => { closeSheet(); $('helperBtn').onclick(); });
   const list = sheet.querySelector('#vrList');
   vradTimes(current).forEach(x => { const el = document.createElement('div'); el.className = 'item';
