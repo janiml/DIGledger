@@ -17,6 +17,15 @@
  *   VRAD Days    one row per radiologist per day per option (exams, points, pay)
  *   VRAD Months  totals per radiologist per month per option
  *   VRAD <name>  one tab per radiologist, one row per VRAD exam
+ * Pay tabs, one set per pay period (the 21st to the 20th), named for the month it ends in:
+ *   Points <Month Year>        points over target per radiologist per day, and their pay
+ *   VRAD <Month Year>          VRAD pay per radiologist per day: DIG (office US/CT/MR), DIG XR
+ *                              (office X-rays), IP/ER, Backup, MG, Free
+ *   Helper Shift <Month Year>  helper points per weekend day, point pay, shifts and base pay
+ *   Pay Rates                  the rates the pay tabs use: change them there
+ * They're formulas over Days and VRAD Days, made when a day is first sent, so they stay current
+ * when a day is sent again. Notes typed into them are kept. DIG Ledger → Build pay tabs makes
+ * them for days sent before this version.
  * Sending the same day again replaces that day's rows, so a re-send never double counts.
  */
 
@@ -37,7 +46,11 @@ function doPost(e) {
     const day = String((data.vrad ? data.vday : data.day) || '');
     if (!who || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return reply({ ok: false, error: 'bad' });
     const lock = LockService.getScriptLock(); lock.waitLock(20000);
-    try { (data.vrad ? saveVrad : save)(SpreadsheetApp.getActiveSpreadsheet(), who, day, data); } finally { lock.releaseLock(); }
+    try {
+      const ss = SpreadsheetApp.getActiveSpreadsheet();
+      (data.vrad ? saveVrad : save)(ss, who, day, data);
+      payTabs(ss, day, [who]);
+    } finally { lock.releaseLock(); }
     return reply({ ok: true });
   } catch (err) {
     return reply({ ok: false, error: String(err && err.message || err) });
@@ -132,4 +145,198 @@ function saveVrad(ss, who, day, d) {
   const m = ss.getSheetByName('VRAD Months') || ss.insertSheet('VRAD Months');
   m.getRange('A1').setFormula('=QUERY(\'VRAD Days\'!A:J,"select B, C, D, count(A), sum(F), sum(G), sum(J) where B is not null group by B, C, D order by B desc, C, D label count(A) \'Days\', sum(F) \'Exams\', sum(G) \'Points\', sum(J) \'Pay $\'",1)');
   m.setFrozenRows(1);
+}
+
+// ---------- pay tabs ----------
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+// The pay period a day falls in: the 21st of one month to the 20th of the next, named for the second.
+function period(day) {
+  const [y, m, d] = day.split('-').map(Number);
+  const end = new Date(y, m - 1 + (d > 20 ? 1 : 0), 20), start = new Date(end.getFullYear(), end.getMonth() - 1, 21);
+  const days = []; for (let t = new Date(start); t <= end; t.setDate(t.getDate() + 1)) days.push(new Date(t));
+  return { name: MONTHS[end.getMonth()] + ' ' + end.getFullYear(), days,
+    label: 'pay period ' + (start.getMonth() + 1) + '/' + start.getDate() + '/' + start.getFullYear() + ' – ' + (end.getMonth() + 1) + '/20/' + end.getFullYear() };
+}
+const dateF = (t) => '=DATE(' + t.getFullYear() + ',' + (t.getMonth() + 1) + ',' + t.getDate() + ')';
+const iso = (t) => t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
+const col = (n) => { let s = ''; for (; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + (n - 1) % 26) + s; return s; };
+const HIDE_ZERO = '0;-0;;@', MONEY = '$#,##0;-$#,##0;;@';
+
+// One tab of rates every pay tab reads.
+const RATES = [['Shift points over target, $ per point', 7], ['Helper shift, $ per point', 7], ['Helper shift, base pay per shift', 700]];
+function ratesTab(ss) {
+  let sh = ss.getSheetByName('Pay Rates');
+  if (!sh) {
+    sh = ss.insertSheet('Pay Rates');
+    sh.getRange(1, 1, 1, 2).setValues([['Rate', 'Amount']]).setFontWeight('bold');
+    sh.getRange(2, 1, RATES.length, 2).setValues(RATES);
+    sh.getRange(2, 2, RATES.length, 1).setNumberFormat('$#,##0');
+    sh.getRange(RATES.length + 3, 1).setValue('VRAD pay comes from the app (per exam, at each option\'s rate). Change a rate here and every pay tab follows.');
+    sh.setColumnWidth(1, 300);
+  }
+  return sh;
+}
+const RATE_POINTS = "'Pay Rates'!$B$2", RATE_HELPER = "'Pay Rates'!$B$3", RATE_BASE = "'Pay Rates'!$B$4";
+
+// The radiologists named in row `row` from column 2 up to (not including) the column headed `stop`.
+function namesIn(sh, row, stop, step) {
+  const w = sh.getLastColumn(); if (w < 2) return { names: [], stopCol: 2 };
+  const v = sh.getRange(row, 1, 1, w).getDisplayValues()[0];
+  let stopCol = v.indexOf(stop) + 1; if (!stopCol) stopCol = w + 1;
+  const names = []; for (let c = 2; c < stopCol; c += step) if (v[c - 1]) names.push(v[c - 1]);
+  return { names, stopCol };
+}
+// Rows of a tab whose first column is a date: [{ r, day }], and the row labelled `label`.
+function dateRows(sh) {
+  const n = sh.getLastRow(); if (n < 3) return [];
+  return sh.getRange(1, 1, n, 1).getFormulas().map((x, i) => ({ r: i + 1, m: /^=DATE\((\d+),(\d+),(\d+)\)$/i.exec(x[0]) }))
+    .filter(x => x.m).map(x => ({ r: x.r, day: x.m[1] + '-' + x.m[2].padStart(2, '0') + '-' + x.m[3].padStart(2, '0') }));
+}
+const rowOf = (sh, label) => sh.getRange(1, 1, sh.getLastRow(), 1).getDisplayValues().findIndex(x => x[0] === label) + 1;
+
+function payTabs(ss, day, who) {
+  tab(ss, 'Days', DAYS_HEAD); tab(ss, 'VRAD Days', VRAD_DAYS_HEAD); ratesTab(ss);
+  const p = period(day);
+  helperTab(ss, p, who, day); vradTab(ss, p, who); pointsTab(ss, p, who);
+}
+
+const daysSum = (c, r, name) => 'SUMIFS(Days!$' + c + ':$' + c + ',Days!$A:$A,TEXT($A' + r + ',"yyyy-mm-dd"),Days!$C:$C,' + name + ')';
+
+// Points <Month>: points over target (already capped) per radiologist per day.
+function pointsTab(ss, p, who) {
+  const title = 'Points ' + p.name; let sh = ss.getSheetByName(title);
+  if (!sh) {
+    sh = ss.insertSheet(title, 0);
+    sh.getRange(1, 1).setValue('Points over threshold per radiologist · ' + p.label).setFontWeight('bold');
+    sh.getRange(2, 1, 1, 3).setValues([['Date', 'Daily Points', 'Daily Money']]);
+    sh.getRange(3, 1, p.days.length, 1).setFormulas(p.days.map(d => [dateF(d)])).setNumberFormat('m/d');
+    sh.getRange(3 + p.days.length, 1, 2, 1).setValues([['Total Points'], ['Total Pay']]);
+    sh.setFrozenRows(2); sh.setFrozenColumns(1);
+  }
+  let { names, stopCol } = namesIn(sh, 2, 'Daily Points', 1);
+  const add = who.filter(w => names.indexOf(w) < 0); if (!add.length) return;
+  sh.insertColumnsBefore(stopCol, add.length);
+  sh.getRange(2, stopCol, 1, add.length).setValues([add]);
+  names = names.concat(add); stopCol += add.length;
+  const rows = dateRows(sh), last = rows[rows.length - 1].r, tp = rowOf(sh, 'Total Points'), pay = rowOf(sh, 'Total Pay');
+  for (let i = 0; i < add.length; i++) {
+    const c = stopCol - add.length + i, L = col(c);
+    sh.getRange(3, c, last - 2, 1).setFormulas(rows.map(x => ['=' + daysSum('I', x.r, L + '$2')]));
+  }
+  const first = col(2), lastN = col(stopCol - 1), DP = col(stopCol), DM = col(stopCol + 1);
+  sh.getRange(3, stopCol, last - 2, 2).setFormulas(rows.map(x => ['=SUM(' + first + x.r + ':' + lastN + x.r + ')', '=' + DP + x.r + '*' + RATE_POINTS]));
+  const tot = [], money = [];
+  for (let c = 2; c <= stopCol + 1; c++) { const L = col(c); tot.push('=SUM(' + L + '3:' + L + last + ')'); money.push(c === stopCol + 1 ? '' : '=' + L + tp + '*' + RATE_POINTS); }
+  sh.getRange(tp, 2, 1, tot.length).setFormulas([tot]); sh.getRange(pay, 2, 1, money.length).setFormulas([money]);
+  sh.getRange(3, 2, last - 2, stopCol - 1).setNumberFormat(HIDE_ZERO);
+  sh.getRange(3, stopCol + 1, last - 2, 1).setNumberFormat(MONEY);
+  sh.getRange(tp, 2, 1, stopCol).setNumberFormat('0').setFontWeight('bold');
+  sh.getRange(pay, 2, 1, stopCol).setNumberFormat(MONEY).setFontWeight('bold');
+  sh.getRange(2, 1, 1, stopCol + 1).setFontWeight('bold');
+}
+
+// VRAD <Month>: six pay columns per radiologist, in dollars.
+const VRAD_SUB = ['DIG', 'DIG XR', 'IP/ER', 'Backup', 'MG', 'Free'];
+function vradCell(sub, r, N) {
+  const v = (opt) => 'SUMIFS(\'VRAD Days\'!$J:$J,\'VRAD Days\'!$A:$A,TEXT($A' + r + ',"yyyy-mm-dd"),\'VRAD Days\'!$C:$C,' + N + ',\'VRAD Days\'!$D:$D,"' + opt + '")';
+  // Older days, sent before VRAD: office pay and off-day/SOS points from the Days tab.
+  if (sub === 'DIG') return '=' + v('Office US') + '+' + v('Office CT/MR') + '+5*' + daysSum('T', r, N);
+  if (sub === 'DIG XR') return '=' + v('Office PF') + '+7*' + daysSum('S', r, N);
+  if (sub === 'IP/ER') return '=' + v('ER/INPT') + '+10*' + daysSum('J', r, N) + '+10*SUMIFS(Days!$K:$K,Days!$A:$A,TEXT($A' + r + ',"yyyy-mm-dd"),Days!$C:$C,' + N + ',Days!$E:$E,"<>off")';
+  if (sub === 'Backup') return '=' + v('Back Up');
+  if (sub === 'MG') return '=' + v('Mammo');
+  return '=' + v('Free Rad');
+}
+function vradTab(ss, p, who) {
+  const title = 'VRAD ' + p.name; let sh = ss.getSheetByName(title);
+  if (!sh) {
+    sh = ss.insertSheet(title, 0);
+    sh.getRange(1, 1).setValue(p.label);
+    sh.getRange(2, 1, 1, 2).setValues([['Date', 'Total Money']]);
+    sh.getRange(3, 1, p.days.length, 1).setFormulas(p.days.map(d => [dateF(d)])).setNumberFormat('m/d');
+    sh.getRange(3 + p.days.length, 1, 2, 1).setValues([['Total Pay'], ['Grand Total']]);
+    sh.setFrozenRows(2); sh.setFrozenColumns(1);
+  }
+  let stopCol = sh.getRange(2, 1, 1, sh.getLastColumn()).getDisplayValues()[0].indexOf('Total Money') + 1;
+  const top = sh.getRange(1, 1, 1, stopCol).getDisplayValues()[0], names = [];
+  for (let c = 2; c < stopCol; c += 6) if (top[c - 1]) names.push(top[c - 1]);
+  const add = who.filter(w => names.indexOf(w) < 0); if (!add.length) return;
+  sh.insertColumnsBefore(stopCol, add.length * 6);
+  sh.getRange(1, stopCol, 2, add.length * 6).breakApart();
+  const rows = dateRows(sh), last = rows[rows.length - 1].r, tp = rowOf(sh, 'Total Pay'), gt = rowOf(sh, 'Grand Total');
+  add.forEach((w, i) => {
+    const c0 = stopCol + i * 6, N = '$' + col(c0) + '$1';
+    sh.getRange(1, c0, 1, 6).merge().setValue(w).setHorizontalAlignment('center').setFontWeight('bold');
+    sh.getRange(2, c0, 1, 6).setValues([VRAD_SUB]).setFontWeight('bold');
+    sh.getRange(3, c0, last - 2, 6).setFormulas(rows.map(x => VRAD_SUB.map(sub => vradCell(sub, x.r, N))));
+    sh.getRange(tp, c0, 1, 6).setFormulas([VRAD_SUB.map((_, k) => '=SUM(' + col(c0 + k) + '3:' + col(c0 + k) + last + ')')]);
+    sh.getRange(gt, c0, 1, 6).merge().setFormula('=SUM(' + col(c0) + tp + ':' + col(c0 + 5) + tp + ')').setHorizontalAlignment('center');
+  });
+  stopCol += add.length * 6;
+  const TM = col(stopCol), lastN = col(stopCol - 1);
+  sh.getRange(3, stopCol, last - 2, 1).setFormulas(rows.map(x => ['=SUM(B' + x.r + ':' + lastN + x.r + ')']));
+  sh.getRange(tp, stopCol).setFormula('=SUM(' + TM + '3:' + TM + last + ')');
+  sh.getRange(gt, stopCol).setFormula('=' + TM + tp);
+  sh.getRange(3, 2, gt - 2, stopCol - 1).setNumberFormat(MONEY);
+  sh.getRange(tp, 2, 2, stopCol - 1).setFontWeight('bold');
+  sh.getRange(2, stopCol).setFontWeight('bold');
+}
+
+// Helper Shift <Month>: weekend days (and any other day helper points were sent for).
+function helperTab(ss, p, who, day) {
+  const title = 'Helper Shift ' + p.name; let sh = ss.getSheetByName(title);
+  const LABELS = [['Total Points'], ['Point Pay'], [''], ['Shifts Worked'], ['Base Pay'], ['Total Pay']];
+  if (!sh) {
+    sh = ss.insertSheet(title, 0);
+    sh.getRange(1, 1).setValue('Weekend Helper Shift · ' + p.label).setFontWeight('bold');
+    sh.getRange(2, 1).setValue('Date');
+    const wk = p.days.filter(t => t.getDay() === 0 || t.getDay() === 6);
+    sh.getRange(3, 1, wk.length, 1).setFormulas(wk.map(d => [dateF(d)])).setNumberFormat('m/d (ddd)');
+    sh.getRange(3 + wk.length, 1, LABELS.length, 1).setValues(LABELS);
+    sh.setFrozenRows(2); sh.setFrozenColumns(1);
+  }
+  let rows = dateRows(sh), changed = false;
+  // A helper day that isn't a weekend (a holiday): add its row in date order.
+  if (day && rows.every(x => x.day !== day) && helperPtsOn(ss, day)) {
+    const after = rows.filter(x => x.day < day).pop(), r = after ? after.r + 1 : 3;
+    sh.insertRowBefore(r); const [y, m, d] = day.split('-').map(Number);
+    sh.getRange(r, 1).setFormula('=DATE(' + y + ',' + m + ',' + d + ')').setNumberFormat('m/d (ddd)');
+    rows = dateRows(sh); changed = true;
+  }
+  let { names } = namesIn(sh, 2, '', 1);
+  const add = who.filter((w, i) => names.indexOf(w) < 0 && who.indexOf(w) === i);
+  if (add.length) { sh.getRange(2, names.length + 2, 1, add.length).setValues([add]).setFontWeight('bold'); names = names.concat(add); changed = true; }
+  // Formulas are rewritten only when a row or a name is added, so notes typed in stay.
+  if (!changed || !names.length) return;
+  const last = rows[rows.length - 1].r, t0 = rowOf(sh, 'Total Points');
+  names.forEach((w, i) => {
+    const c = 2 + i, L = col(c);
+    sh.getRange(3, c, last - 2, 1).setFormulas(rows.map(x => ['=' + daysSum('R', x.r, L + '$2')]));
+    sh.getRange(t0, c, 6, 1).setFormulas([['=SUM(' + L + '3:' + L + last + ')'], ['=' + L + t0 + '*' + RATE_HELPER], [''],
+      ['=COUNTIF(' + L + '3:' + L + last + ',">0")'], ['=' + L + (t0 + 3) + '*' + RATE_BASE], ['=' + L + (t0 + 1) + '+' + L + (t0 + 4)]]);
+  });
+  sh.getRange(3, 2, last - 2, names.length).setNumberFormat(HIDE_ZERO);
+  [1, 4, 5].forEach(k => sh.getRange(t0 + k, 2, 1, names.length).setNumberFormat(MONEY));
+  sh.getRange(t0, 1, 6, names.length + 1).setFontWeight('bold');
+}
+function helperPtsOn(ss, day) {
+  const sh = ss.getSheetByName('Days'); if (!sh || sh.getLastRow() < 2) return false;
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 18).getDisplayValues().some(r => r[0] === day && Number(r[17]) > 0);
+}
+
+// For days sent before the pay tabs existed: makes the tabs for every pay period with work.
+function buildPayTabs() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet(), seen = {};
+  ['Days', 'VRAD Days'].forEach(t => {
+    const sh = ss.getSheetByName(t); if (!sh || sh.getLastRow() < 2) return;
+    sh.getRange(2, 1, sh.getLastRow() - 1, 3).getDisplayValues().forEach(r => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(r[0]) || !r[2]) return;
+      const k = period(r[0]).name; (seen[k] = seen[k] || { day: r[0], who: {} }).who[r[2]] = 1;
+      if (helperPtsOn(ss, r[0]) && !(seen[r[0]])) seen[r[0]] = { day: r[0], who: { [r[2]]: 1 } };
+    });
+  });
+  Object.keys(seen).forEach(k => payTabs(ss, seen[k].day, Object.keys(seen[k].who)));
+}
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('DIG Ledger').addItem('Build pay tabs', 'buildPayTabs').addToUi();
 }

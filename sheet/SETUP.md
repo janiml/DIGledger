@@ -60,3 +60,24 @@ the new version over the old one, then **Deploy → Manage deployments → (penc
 Version: New version → Deploy**. The Web app URL stays the same and GROUP_CODE stays as it is.
 
 On a phone, after VRAD work, tap **VRAD → Send VRAD work → Send to the VRAD sheet**.
+
+## Pay tabs (Points, VRAD, Helper Shift)
+
+For each pay period (the 21st to the 20th, named for the month it ends in), the script makes
+three tabs laid out like the PointPay workbook. Each tab has one column per radiologist (six
+for VRAD) and one row per day:
+- **Points <Month Year>**: points over target (already capped), daily points and money,
+  monthly totals and pay.
+- **VRAD <Month Year>**: VRAD pay in dollars under DIG (office US/CT/MR), DIG XR (office
+  X-rays), IP/ER, Backup, MG and Free, with totals and a grand total per radiologist.
+- **Helper Shift <Month Year>**: helper points per weekend day (holidays are added when
+  helper points come in), point pay, shifts worked, base pay and total pay.
+- **Pay Rates**: $ per point over target, $ per helper point, and helper base pay per shift.
+  Change a rate there and every pay tab follows.
+
+The cells are formulas over **Days** and **VRAD Days**, so a day sent again updates them.
+Notes typed into the pay tabs are kept. A new radiologist gets a column the first time they
+send a day.
+
+After updating the script, reload the sheet and choose **DIG Ledger → Build pay tabs** once.
+That makes the tabs for days sent before this version.
