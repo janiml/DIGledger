@@ -22,10 +22,12 @@
  *   VRAD <Month Year>          VRAD pay per radiologist per day: DIG (office US/CT/MR), DIG XR
  *                              (office X-rays), IP/ER, Backup, MG, Free
  *   Helper Shift <Month Year>  helper points per weekend day, point pay, shifts and base pay
- *   Pay Rates                  the rates the pay tabs use: change them there
+ *   Pay Summary <Month Year>   that period's rates, and one row per radiologist with all pay owed
+ *   Pay Rates                  rates for new pay periods (each period keeps its own copy)
  * They're formulas over Days and VRAD Days, made when a day is first sent, so they stay current
  * when a day is sent again. Notes typed into them are kept. DIG Ledger → Build pay tabs makes
- * them for days sent before this version.
+ * them for days sent before this version; DIG Ledger → Lock this month turns a paid month into
+ * fixed numbers.
  * Sending the same day again replaces that day's rows, so a re-send never double counts.
  */
 
@@ -171,12 +173,14 @@ function ratesTab(ss) {
     sh.getRange(1, 1, 1, 2).setValues([['Rate', 'Amount']]).setFontWeight('bold');
     sh.getRange(2, 1, RATES.length, 2).setValues(RATES);
     sh.getRange(2, 2, RATES.length, 1).setNumberFormat('$#,##0');
-    sh.getRange(RATES.length + 3, 1).setValue('VRAD pay comes from the app (per exam, at each option\'s rate). Change a rate here and every pay tab follows.');
+    sh.getRange(RATES.length + 3, 1).setValue('Rates for new pay periods. Each period keeps its own copy at the top of its Pay Summary tab: change it there to change that period. VRAD pay comes from the app, at each option\'s rate.');
     sh.setColumnWidth(1, 300);
   }
   return sh;
 }
-const RATE_POINTS = "'Pay Rates'!$B$2", RATE_HELPER = "'Pay Rates'!$B$3", RATE_BASE = "'Pay Rates'!$B$4";
+// Each month reads the rates kept on its own Pay Summary tab (copied from Pay Rates when the
+// month is made), so changing Pay Rates later never changes a month already worked.
+const rateRef = (p, k) => "'Pay Summary " + p.name + "'!$B$" + (3 + k);
 
 // The radiologists named in row `row` from column 2 up to (not including) the column headed `stop`.
 function namesIn(sh, row, stop, step) {
@@ -197,7 +201,87 @@ const rowOf = (sh, label) => sh.getRange(1, 1, sh.getLastRow(), 1).getDisplayVal
 function payTabs(ss, day, who) {
   tab(ss, 'Days', DAYS_HEAD); tab(ss, 'VRAD Days', VRAD_DAYS_HEAD); ratesTab(ss);
   const p = period(day);
+  // A locked (paid) month is fixed numbers: the day is still saved in Days, but its pay tabs stay as paid.
+  const sum = ss.getSheetByName('Pay Summary ' + p.name);
+  if (sum && /LOCKED/.test(sum.getRange(1, 1).getDisplayValues()[0][0])) return;
+  const fresh = !sum;
+  summaryTab(ss, p);
   helperTab(ss, p, who, day); vradTab(ss, p, who); pointsTab(ss, p, who);
+  summaryNames(ss, p, who);
+  if (fresh) tidyTabs(ss);
+}
+
+// Pay Summary <Month>: this period's rates, then one row per radiologist with everything owed.
+const SUM_HEAD = ['Radiologist', 'Shift points', 'Shift pay', 'DIG', 'DIG XR', 'IP/ER', 'Backup', 'MG', 'Free', 'VRAD pay', 'Helper points', 'Helper shifts', 'Helper pay', 'Total owed'];
+const SUM_ROW = 8; // first radiologist row
+function summaryTab(ss, p) {
+  const title = 'Pay Summary ' + p.name; let sh = ss.getSheetByName(title);
+  if (sh) return sh;
+  sh = ss.insertSheet(title, 0);
+  sh.getRange(1, 1).setValue('Pay summary · ' + p.label).setFontWeight('bold');
+  sh.getRange(2, 1).setValue('Rates for this pay period (copied from Pay Rates when it began; change them here for this period only)').setFontStyle('italic');
+  const src = ratesTab(ss).getRange(2, 1, RATES.length, 2).getValues();
+  sh.getRange(3, 1, RATES.length, 2).setValues(src);
+  sh.getRange(3, 2, RATES.length, 1).setNumberFormat('$#,##0');
+  sh.getRange(SUM_ROW - 1, 1, 1, SUM_HEAD.length).setValues([SUM_HEAD]).setFontWeight('bold');
+  sh.getRange(SUM_ROW, 1).setValue('Total');
+  sh.setFrozenRows(SUM_ROW - 1); sh.setColumnWidth(1, 300);
+  return sh;
+}
+function summaryNames(ss, p, who) {
+  const sh = ss.getSheetByName('Pay Summary ' + p.name);
+  const n = sh.getLastRow(), have = sh.getRange(SUM_ROW, 1, Math.max(n - SUM_ROW + 1, 1), 1).getDisplayValues().map(x => x[0]);
+  const add = who.filter((w, i) => have.indexOf(w) < 0 && who.indexOf(w) === i); if (!add.length) return;
+  const totRow = SUM_ROW + have.indexOf('Total');
+  sh.insertRowsBefore(totRow, add.length);
+  const P = "'Points " + p.name + "'!", V = "'VRAD " + p.name + "'!", H = "'Helper Shift " + p.name + "'!";
+  const at = (T, label, nameRow, r, k) => '=IFERROR(INDEX(' + T + '$A:$ZZ,MATCH("' + label + '",' + T + '$A:$A,0),MATCH($A' + r + ',' + T + '$' + nameRow + ':$' + nameRow + ',0)' + (k ? '+' + k : '') + '),0)';
+  add.forEach((w, i) => {
+    const r = totRow + i;
+    sh.getRange(r, 1).setValue(w);
+    sh.getRange(r, 2, 1, 13).setFormulas([[at(P, 'Total Points', 2, r), at(P, 'Total Pay', 2, r),
+      at(V, 'Total Pay', 1, r), at(V, 'Total Pay', 1, r, 1), at(V, 'Total Pay', 1, r, 2), at(V, 'Total Pay', 1, r, 3), at(V, 'Total Pay', 1, r, 4), at(V, 'Total Pay', 1, r, 5),
+      '=SUM(D' + r + ':I' + r + ')', at(H, 'Total Points', 2, r), at(H, 'Shifts Worked', 2, r), at(H, 'Total Pay', 2, r), '=C' + r + '+J' + r + '+M' + r]]);
+  });
+  const t = totRow + add.length, first = SUM_ROW, last = t - 1;
+  sh.getRange(t, 2, 1, 13).setFormulas([SUM_HEAD.slice(1).map((_, k) => '=SUM(' + col(k + 2) + first + ':' + col(k + 2) + last + ')')]);
+  sh.getRange(first, 2, t - first + 1, 13).setNumberFormat(MONEY);
+  [2, 11, 12].forEach(c => sh.getRange(first, c, t - first + 1, 1).setNumberFormat('0'));
+  sh.getRange(t, 1, 1, 14).setFontWeight('bold');
+  sh.getRange(first, 14, t - first + 1, 1).setFontWeight('bold');
+}
+
+// Newest pay period first (Summary, Points, VRAD, Helper Shift), one tab color per period; then
+// Pay Rates, the data tabs and the per-radiologist tabs.
+const KINDS = ['Pay Summary ', 'Points ', 'VRAD ', 'Helper Shift '];
+const TAB_COLORS = ['#0f6e6e', '#6b4fbb', '#b5651d', '#2e7d32', '#c0392b', '#1f5fa8'];
+function tidyTabs(ss) {
+  const all = ss.getSheets().map(s => s.getName()), months = {};
+  all.forEach(n => KINDS.forEach(k => { const m = n.indexOf(k) === 0 && /^([A-Z][a-z]+) (\d{4})$/.exec(n.slice(k.length));
+    if (m && MONTHS.indexOf(m[1]) >= 0) months[n.slice(k.length)] = Number(m[2]) * 12 + MONTHS.indexOf(m[1]); }));
+  const order = [];
+  Object.keys(months).sort((a, b) => months[b] - months[a]).forEach(m => KINDS.forEach(k => { if (all.indexOf(k + m) >= 0) order.push(k + m); }));
+  ['Pay Rates', 'Days', 'VRAD Days', 'Months', 'VRAD Months', 'Helpers'].forEach(n => { if (all.indexOf(n) >= 0) order.push(n); });
+  all.forEach(n => { if (order.indexOf(n) < 0) order.push(n); });
+  order.forEach((n, i) => { const sh = ss.getSheetByName(n); ss.setActiveSheet(sh); ss.moveActiveSheet(i + 1); });
+  Object.keys(months).forEach(m => { const c = TAB_COLORS[months[m] % TAB_COLORS.length]; KINDS.forEach(k => { const sh = ss.getSheetByName(k + m); if (sh) sh.setTabColor(c); }); });
+  ss.setActiveSheet(ss.getSheetByName(order[0]));
+}
+
+// Lock a paid month: its four pay tabs become fixed numbers, so later sends or rate changes
+// can't move them. Run it from any of that month's tabs.
+function lockMonth() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet(), ui = SpreadsheetApp.getUi(), name = ss.getActiveSheet().getName();
+  const k = KINDS.find(k => name.indexOf(k) === 0), m = k && name.slice(k.length);
+  if (!m || !ss.getSheetByName('Pay Summary ' + m)) return ui.alert('Open one of the month\'s pay tabs (Pay Summary, Points, VRAD or Helper Shift) first.');
+  const sum = ss.getSheetByName('Pay Summary ' + m);
+  if (/LOCKED/.test(sum.getRange(1, 1).getDisplayValues()[0][0])) return ui.alert(m + ' is already locked.');
+  if (ui.alert('Lock ' + m + '?', 'Its pay tabs become fixed numbers. Days sent later for this period still go to Days and VRAD Days, but these tabs won\'t change. This can\'t be undone from the menu.', ui.ButtonSet.YES_NO) !== ui.Button.YES) return;
+  const tabs = KINDS.map(k => ss.getSheetByName(k + m)).filter(Boolean);
+  const vals = tabs.map(sh => sh.getLastRow() && sh.getLastColumn() ? sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getValues() : null);
+  tabs.forEach((sh, i) => { if (vals[i]) sh.getRange(1, 1, vals[i].length, vals[i][0].length).setValues(vals[i]); });
+  sum.getRange(1, 1).setValue(sum.getRange(1, 1).getDisplayValues()[0][0] + ' · LOCKED (paid)');
+  ui.alert(m + ' is locked.');
 }
 
 const daysSum = (c, r, name) => 'SUMIFS(Days!$' + c + ':$' + c + ',Days!$A:$A,TEXT($A' + r + ',"yyyy-mm-dd"),Days!$C:$C,' + name + ')';
@@ -224,9 +308,9 @@ function pointsTab(ss, p, who) {
     sh.getRange(3, c, last - 2, 1).setFormulas(rows.map(x => ['=' + daysSum('I', x.r, L + '$2')]));
   }
   const first = col(2), lastN = col(stopCol - 1), DP = col(stopCol), DM = col(stopCol + 1);
-  sh.getRange(3, stopCol, last - 2, 2).setFormulas(rows.map(x => ['=SUM(' + first + x.r + ':' + lastN + x.r + ')', '=' + DP + x.r + '*' + RATE_POINTS]));
+  sh.getRange(3, stopCol, last - 2, 2).setFormulas(rows.map(x => ['=SUM(' + first + x.r + ':' + lastN + x.r + ')', '=' + DP + x.r + '*' + rateRef(p, 0)]));
   const tot = [], money = [];
-  for (let c = 2; c <= stopCol + 1; c++) { const L = col(c); tot.push('=SUM(' + L + '3:' + L + last + ')'); money.push(c === stopCol + 1 ? '' : '=' + L + tp + '*' + RATE_POINTS); }
+  for (let c = 2; c <= stopCol + 1; c++) { const L = col(c); tot.push('=SUM(' + L + '3:' + L + last + ')'); money.push(c === stopCol + 1 ? '' : '=' + L + tp + '*' + rateRef(p, 0)); }
   sh.getRange(tp, 2, 1, tot.length).setFormulas([tot]); sh.getRange(pay, 2, 1, money.length).setFormulas([money]);
   sh.getRange(3, 2, last - 2, stopCol - 1).setNumberFormat(HIDE_ZERO);
   sh.getRange(3, stopCol + 1, last - 2, 1).setNumberFormat(MONEY);
@@ -312,8 +396,8 @@ function helperTab(ss, p, who, day) {
   names.forEach((w, i) => {
     const c = 2 + i, L = col(c);
     sh.getRange(3, c, last - 2, 1).setFormulas(rows.map(x => ['=' + daysSum('R', x.r, L + '$2')]));
-    sh.getRange(t0, c, 6, 1).setFormulas([['=SUM(' + L + '3:' + L + last + ')'], ['=' + L + t0 + '*' + RATE_HELPER], [''],
-      ['=COUNTIF(' + L + '3:' + L + last + ',">0")'], ['=' + L + (t0 + 3) + '*' + RATE_BASE], ['=' + L + (t0 + 1) + '+' + L + (t0 + 4)]]);
+    sh.getRange(t0, c, 6, 1).setFormulas([['=SUM(' + L + '3:' + L + last + ')'], ['=' + L + t0 + '*' + rateRef(p, 1)], [''],
+      ['=COUNTIF(' + L + '3:' + L + last + ',">0")'], ['=' + L + (t0 + 3) + '*' + rateRef(p, 2)], ['=' + L + (t0 + 1) + '+' + L + (t0 + 4)]]);
   });
   sh.getRange(3, 2, last - 2, names.length).setNumberFormat(HIDE_ZERO);
   [1, 4, 5].forEach(k => sh.getRange(t0 + k, 2, 1, names.length).setNumberFormat(MONEY));
@@ -338,5 +422,7 @@ function buildPayTabs() {
   Object.keys(seen).forEach(k => payTabs(ss, seen[k].day, Object.keys(seen[k].who)));
 }
 function onOpen() {
-  SpreadsheetApp.getUi().createMenu('DIG Ledger').addItem('Build pay tabs', 'buildPayTabs').addToUi();
+  SpreadsheetApp.getUi().createMenu('DIG Ledger').addItem('Build pay tabs', 'buildPayTabs').addItem('Lock this month (paid)', 'lockMonth').addItem('Tidy tab order', 'tidyTabs_').addToUi();
+}
+function tidyTabs_() { tidyTabs(SpreadsheetApp.getActiveSpreadsheet());
 }
