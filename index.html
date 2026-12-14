@@ -1253,6 +1253,16 @@ function showReview(found, dates, photos){
       const b = pairs.find(x => x !== a && x.key === 'cta_linked_pair' && abd(x) !== abd(a) && Math.abs(mins(x) - mins(a)) <= 10);
       if(b){ b.key = 'cta_linked_part'; b.points = 0; } }); }
   let workDate = current;
+  // A row whose signed time didn't read can't tell an after-midnight exam from one read today. The
+  // worklist is in signing order, so it goes with the rows next to it on the same photo: if they
+  // were signed that same date and count toward the night before, so does it.
+  rows.forEach((r, i) => {
+    if(r.signed || !r.signedDate || r.day !== r.signedDate) return;
+    const near = [];
+    for(let j = i - 1; j >= 0; j--) if(rows[j].signed && rows[j].photo === r.photo){ near.push(rows[j]); break; }
+    for(let j = i + 1; j < rows.length; j++) if(rows[j].signed && rows[j].photo === r.photo){ near.push(rows[j]); break; }
+    if(near.length && near.every(n => n.signedDate === r.signedDate && n.day && n.day < r.signedDate)) r.day = near[0].day;
+  });
   { const counts = {}; let best = 0; rows.forEach(r => { if(r.day) counts[r.day] = (counts[r.day]||0) + 1; });
     for(const d in counts) if(counts[d] > best){ best = counts[d]; workDate = d; }
     if(!best){ for(const d in dates) if(dates[d] > best){ best = dates[d]; workDate = d; } } }
@@ -1262,7 +1272,8 @@ function showReview(found, dates, photos){
   rows.forEach(r => {
     if(!r.day || r.day === workDate) return;
     const ownShift = state.schedule && state.schedule.name && targetOn(r.day);
-    if(!ownShift){ r.otherDate = r.day; r.day = workDate; }
+    // A row with no signed time has no reason to leave the rest of the photos' shift.
+    if(!ownShift || !r.signed){ r.otherDate = r.day; r.day = workDate; }
   });
   // Each exam goes to its own day (overnight work counts toward the night the shift started)
   // unless the day below is changed by hand, which sends them all there.
