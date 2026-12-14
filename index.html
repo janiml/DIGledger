@@ -141,6 +141,10 @@ h2{font-family:var(--mono);font-size:11.5px;letter-spacing:.12em;text-transform:
 .field input,.field select{border:1px solid var(--line);background:var(--raised);border-radius:10px;padding:10px 12px;font-size:16px;width:100%}
 .row2{display:grid;grid-template-columns:1fr 90px;gap:10px}
 .note{font-size:13px;color:var(--muted)}
+.send-day{width:100%;margin-bottom:8px;color:var(--teal);border-color:var(--teal);font-weight:700}
+.send-state{margin:-2px 2px 10px;font-size:13px;color:var(--muted);cursor:pointer}
+.send-state.ok{color:var(--teal)}
+.send-state.warn{color:var(--amber);font-weight:600}
 .callout{background:var(--amber-wash);border-radius:10px;padding:10px 12px;font-size:13.5px}
 .dup{opacity:.55}
 .sheet-actions{display:grid;grid-template-columns:auto 1fr;gap:10px;position:sticky;bottom:calc(-20px - env(safe-area-inset-bottom,0px));background:var(--paper);padding:10px 0 4px}
@@ -198,7 +202,9 @@ h2{font-family:var(--mono);font-size:11.5px;letter-spacing:.12em;text-transform:
   <p class="hint">Take one photo per page of Completed Jobs: stand back a step, hold the phone straight on, tap the text to focus, no flash. Patient names are never saved.</p>
 
   <section>
-    <h2><span>Exams this day</span><span><span id="sendDay" role="button" tabindex="0" style="cursor:pointer;color:var(--teal);margin-right:14px">Send file to Lisa</span><span id="exportDay" role="button" tabindex="0" style="cursor:pointer;color:var(--teal)">Export CSV</span></span></h2>
+    <h2><span>Exams this day</span><span><span id="exportDay" role="button" tabindex="0" style="cursor:pointer;color:var(--teal)">Export CSV</span></span></h2>
+    <button class="btn btn-quiet send-day" id="sendDay" hidden></button>
+    <p class="send-state" id="sendState" role="button" tabindex="0" hidden></p>
     <div class="list" id="items"></div>
   </section>
 
@@ -435,6 +441,9 @@ function render(){
     const n = o.each ? sess.length : sess.reduce((t, r) => t + entryPts(r), 0);
     $('dayTotal').innerHTML = n + '<small>' + (o.each ? o.each + (n === 1 ? '' : 's') : 'pts') + ' · ' + o.label + '</small>'; }
   else $('dayTotal').innerHTML = dayTotal(current) + '<small>pts</small>';
+  { const el = $('sendState'), t = rows.length ? sendStateText(current, sendState(current)) : null; el.hidden = !t; $('sendDay').hidden = !t;
+    if(t) $('sendDay').textContent = sendLabel(sendParts(current));
+    if(t){ el.textContent = t.text; el.className = 'send-state' + (t.warn ? ' warn' : /^✓/.test(t.text) ? ' ok' : ''); } }
   const d = parseIso(current);
   const wkStart = new Date(d); wkStart.setDate(d.getDate() - ((d.getDay()+6)%7));
   let wk = 0, mo = 0, moBonus = 0, moVrad = 0;
@@ -509,6 +518,7 @@ function render(){
     const pay = dayMoney(k);
     if(pay && pay.off){ meta += ' · off day · ' + money(pay.dollars); if(pay.dollars) el.querySelector('.pts').classList.add('hit'); }
     else if(tg){ meta += ' · target ' + tg.target + (tot >= tg.target ? (pay && pay.dollars ? ' · +' + (tot - tg.target) + ' = ' + money(pay.dollars) + (pay.past ? ' · ' + pay.past + ' past cap' : '') : ' · reached') : ' · ' + (tg.target - tot) + ' short'); if(tot >= tg.target) el.querySelector('.pts').classList.add('hit'); }
+    if(k < today()){ const st = sendState(k); if(st && st.k !== 'sheet' && st.k !== 'old') meta += st.k === 'changed' ? ' · changed since sent' : st.k === 'mailed' ? ' · emailed, not on sheet' : ' · not sent'; }
     el.querySelector('.meta').textContent = meta;
     el.querySelector('.pts').textContent = tot;
     el.onclick = () => { current = k; render(); window.scrollTo({top:0,behavior:'smooth'}); };
@@ -672,7 +682,7 @@ function openVrad(){
     '<div class="vrad-opts" id="vrOpts"></div>' +
     '<div class="list" id="vrList"></div>' +
     '<details><summary style="cursor:pointer;color:var(--teal);font-weight:600">Add a time you forgot to start</summary><div style="display:grid;gap:8px;margin-top:10px"><label class="field"><span>Doing</span><select id="vrKind"></select></label><label class="field"><span>Started</span><input type="datetime-local" id="vrFrom"></label><label class="field"><span>Ended</span><input type="datetime-local" id="vrTo"></label><button class="btn btn-quiet" id="vrAdd">Add this time</button></div></details>' +
-    '<div class="sheet-actions"><button class="btn btn-quiet" id="vrCancel">Close</button><button class="btn btn-primary" id="vrSend">Send VRAD work</button></div>';
+    '<div class="sheet-actions"><button class="btn btn-quiet" id="vrCancel">Close</button><button class="btn btn-primary" id="vrSend">Send VRAD work to Lisa\'s sheet</button></div><p class="send-state" id="vrSent" hidden></p>';
   const nowEl = sheet.querySelector('#vrNow');
   if(on){ const bs = vradPay(localDay(on.s)).filter(x => x.o.k0 === on.k);
     nowEl.hidden = false; nowEl.textContent = vradOpt(on.k).label + ' on since ' + clockOf(on.s) + (bs.length ? ' · ' + bs.map(b => vradWhat(b) + ' = ' + money(b.dollars)).join(' · ') : ' · nothing signed yet') + '. Tap it again to turn it off.'; }
@@ -705,6 +715,8 @@ function openVrad(){
     vradList().push({ k, s: a, e: b }); save(); closeSheet(); render(); toast(vradOpt(k).label + ' ' + clockOf(a) + ' – ' + clockOf(b) + ' added');
   };
   sheet.querySelector('#vrSend').onclick = () => openVradSend(current);
+  { const vp = sendParts(current, 'vrad'), t = vp.length ? sendStateText(current, sendState(current, vp)) : null, el = sheet.querySelector('#vrSent');
+    if(t){ el.hidden = false; el.textContent = 'VRAD work, ' + prettyDay(current) + ': ' + t.text.replace(/ · tap.*$/, ''); el.className = 'send-state' + (t.warn ? ' warn' : /^✓/.test(t.text) ? ' ok' : ''); el.style.cursor = 'default'; } }
   sheet.querySelector('#vrCancel').onclick = closeSheet;
 }
 $('sosBtn').onclick = () => {
@@ -1253,6 +1265,16 @@ function showReview(found, dates, photos){
       const b = pairs.find(x => x !== a && x.key === 'cta_linked_pair' && abd(x) !== abd(a) && Math.abs(mins(x) - mins(a)) <= 10);
       if(b){ b.key = 'cta_linked_part'; b.points = 0; } }); }
   let workDate = current;
+  // A row whose signed time didn't read can't tell an after-midnight exam from one read today. The
+  // worklist is in signing order, so it goes with the rows next to it on the same photo: if they
+  // were signed that same date and count toward the night before, so does it.
+  rows.forEach((r, i) => {
+    if(r.signed || !r.signedDate || r.day !== r.signedDate) return;
+    const near = [];
+    for(let j = i - 1; j >= 0; j--) if(rows[j].signed && rows[j].photo === r.photo){ near.push(rows[j]); break; }
+    for(let j = i + 1; j < rows.length; j++) if(rows[j].signed && rows[j].photo === r.photo){ near.push(rows[j]); break; }
+    if(near.length && near.every(n => n.signedDate === r.signedDate && n.day && n.day < r.signedDate)) r.day = near[0].day;
+  });
   { const counts = {}; let best = 0; rows.forEach(r => { if(r.day) counts[r.day] = (counts[r.day]||0) + 1; });
     for(const d in counts) if(counts[d] > best){ best = counts[d]; workDate = d; }
     if(!best){ for(const d in dates) if(dates[d] > best){ best = dates[d]; workDate = d; } } }
@@ -1262,7 +1284,8 @@ function showReview(found, dates, photos){
   rows.forEach(r => {
     if(!r.day || r.day === workDate) return;
     const ownShift = state.schedule && state.schedule.name && targetOn(r.day);
-    if(!ownShift){ r.otherDate = r.day; r.day = workDate; }
+    // A row with no signed time has no reason to leave the rest of the photos' shift.
+    if(!ownShift || !r.signed){ r.otherDate = r.day; r.day = workDate; }
   });
   // Each exam goes to its own day (overnight work counts toward the night the shift started)
   // unless the day below is changed by hand, which sends them all there.
@@ -1523,7 +1546,7 @@ async function sendToSheet(payload){
   const res = await fetch(sheetUrl(), { method: 'POST', body: JSON.stringify(Object.assign({ code: state.sheetCode }, payload)) });
   let out = null; try{ out = await res.json(); }catch(e){}
   if(!out) throw new Error('No answer from the sheet');
-  if(!out.ok) throw new Error(out.error === 'nocode' ? 'The sheet has no group code saved yet (Apps Script → Project Settings → Script properties: GROUP_CODE).' : out.error === 'code' ? 'The sheet didn\'t accept the group code "' + state.sheetCode + '". Check it matches GROUP_CODE in the sheet\'s script properties.' : 'The sheet said: ' + out.error);
+  if(!out.ok) throw new Error(out.error === 'nocode' ? 'The sheet has no group code saved yet (Apps Script → Project Settings → Script properties: GROUP_CODE).' : out.error === 'code' ? 'The sheet didn\'t accept the group code "' + state.sheetCode + '". Check the code with Lisa.' : 'The sheet said: ' + out.error);
 }
 (function sheetSetupFromLink(){
   const h = new URLSearchParams(location.hash.slice(1));
@@ -1535,46 +1558,6 @@ async function sendToSheet(payload){
   if(!url || /^https:\/\/script\.google(usercontent)?\.com\//.test(url)){ if(url && url !== SHEET_URL) state.sheetUrl = url; state.sheetCode = h.get('code').trim(); save(); setTimeout(() => toast('Lisa\'s sheet is set up on this phone'), 600); }
   history.replaceState(null, '', location.pathname + location.search);
 })();
-onKey($('sendDay'), () => {
-  if(!dayRows(current).length) return toast('Nothing logged on this day yet.');
-  if(!shiftRows(current).length) return openVradSend(current);
-  const d = current, rep = checkerReport(d), sheet = openSheet();
-  const fname = 'dig-productivity-' + rep.who.replace(/\W+/g, '-') + '-' + d + '.csv';
-  sheet.innerHTML = '<h3>Send file to Lisa</h3><div class="sub">To <b id="ckTo"></b> <button id="ckCopy" style="background:none;border:none;color:var(--teal);font-weight:600;padding:0 4px">Copy</button></div>' +
-    '<div style="font-size:13.5px"><b>This is exactly what Lisa gets.</b> No patient names or accession numbers.</div>' +
-    '<div style="font-size:13px;color:var(--muted);margin-bottom:-8px">Message</div><pre id="ckText" style="white-space:pre-wrap;font-size:12.5px;background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:10px;max-height:28vh;overflow:auto;margin:0"></pre>' +
-    '<div style="font-size:13px;color:var(--muted);margin-bottom:-8px">Attached file: <span id="ckName"></span></div><div style="max-height:28vh;overflow:auto;border:1px solid var(--line);border-radius:10px"><table id="ckTable" style="width:100%;border-collapse:collapse;font-size:12px"></table></div>' +
-    (sheetOn() ? '<button class="btn btn-primary" id="ckSheet">Send to Lisa\'s sheet</button>' : '<div style="font-size:13px;color:var(--muted)">To send straight to Lisa\'s sheet, enter the sheet group code in Settings.</div>') + '<div class="sheet-actions"><button class="btn btn-quiet" id="ckMail">Email text only</button><button class="btn ' + (sheetOn() ? 'btn-quiet' : 'btn-primary') + '" id="ckFile">Send file</button></div><div class="links"><button id="ckCancel">Cancel</button></div>';
-  sheet.querySelector('#ckTo').textContent = checkerEmail();
-  sheet.querySelector('#ckText').textContent = rep.text;
-  sheet.querySelector('#ckName').textContent = fname;
-  { const tb = sheet.querySelector('#ckTable');
-    const parse = (line) => { const out = []; let cur = '', q = false; for(const ch of line){ if(q){ if(ch === '"') q = false; else cur += ch; } else if(ch === '"') q = true; else if(ch === ','){ out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out; };
-    rep.csv.trim().split('\n').forEach((line, i) => { const tr = document.createElement('tr');
-      parse(line).forEach(v => { const c = document.createElement(i ? 'td' : 'th'); c.textContent = v; c.style.cssText = 'padding:4px 6px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap'; tr.append(c); });
-      tb.append(tr); }); }
-  const mark = () => { state.sent = state.sent || {}; state.sent[d] = Date.now(); save(); };
-  const copyTo = async () => { try{ await navigator.clipboard.writeText(checkerEmail()); return true; }catch(e){ return false; } };
-  sheet.querySelector('#ckCopy').onclick = async () => toast(await copyTo() ? 'Lisa\'s address copied' : checkerEmail());
-  // The phone's share sheet: pick Mail or Gmail. The file is attached and the message filled in;
-  // Lisa's address is copied first, so paste it into To.
-  if(sheetOn()) sheet.querySelector('#ckSheet').onclick = async (ev) => {
-    const b = ev.currentTarget; b.disabled = true; b.textContent = 'Sending…';
-    try{ await sendToSheet(rep.payload); mark(); closeSheet(); render(); toast('Sent to Lisa\'s sheet. Sending this day again replaces it.'); }
-    catch(e){ b.disabled = false; b.textContent = 'Send to Lisa\'s sheet'; toast((e && e.message && !/fetch|network|load/i.test(e.message) ? e.message : 'Could not reach the sheet (no internet?).') + ' You can send the file instead.'); }
-  };
-  // iPhones only open the share menu straight from the tap: nothing may be awaited before it.
-  // The address is copied alongside (not awaited) so it can be pasted into To.
-  sheet.querySelector('#ckFile').onclick = () => {
-    mark();
-    try{ navigator.clipboard.writeText(checkerEmail()).then(() => toast('Lisa\'s address is copied: paste it into To'), () => {}); }catch(e){}
-    shareFile(fname, rep.csv, 'text/csv', { title: rep.subject, text: rep.text }).finally(closeSheet);
-  };
-  // Or just the message, with her address already filled in (no attachment).
-  sheet.querySelector('#ckMail').onclick = () => { mark(); location.href = 'mailto:' + encodeURIComponent(checkerEmail()) + '?subject=' + encodeURIComponent(rep.subject) + '&body=' + encodeURIComponent(rep.text); closeSheet(); };
-  sheet.querySelector('#ckCancel').onclick = closeSheet;
-});
-
 // ---------- sending VRAD work: its own report and its own sheet ----------
 // Lisa's sheet takes VRAD work in its own tabs; a separate VRAD sheet can be set in Settings instead.
 const vradSheetUrl = () => state.vradSheetUrl || sheetUrl();
@@ -1603,31 +1586,94 @@ async function sendToVradSheet(payload){
   let out = null; try{ out = await res.json(); }catch(e){}
   if(!out) throw new Error('No answer from the sheet');
   if(!out.ok && out.error === 'bad') throw new Error('The sheet\'s script is older than VRAD. Paste the new Code.gs into it and deploy a new version (see SETUP.md).');
-  if(!out.ok) throw new Error(out.error === 'nocode' ? 'The VRAD sheet has no group code saved yet (Apps Script → Project Settings → Script properties: GROUP_CODE).' : out.error === 'code' ? 'The VRAD sheet didn\'t accept the group code. Check it matches GROUP_CODE in its script properties.' : 'The VRAD sheet said: ' + out.error);
+  if(!out.ok) throw new Error(out.error === 'nocode' ? 'The VRAD sheet has no group code saved yet (Apps Script → Project Settings → Script properties: GROUP_CODE).' : out.error === 'code' ? 'The sheet didn\'t accept the group code "' + state.sheetCode + '". Check the code with Lisa.' : 'The VRAD sheet said: ' + out.error);
 }
-function openVradSend(d){
-  if(!vradRows(d).length) return toast('No VRAD work on ' + prettyDay(d) + ' yet.');
-  const rep = vradReport(d), sheet = openSheet(), canSheet = !!(vradSheetUrl() && state.sheetCode);
-  const fname = 'dig-vrad-' + rep.who.replace(/\W+/g, '-') + '-' + d + '.csv';
-  sheet.innerHTML = '<h3>Send VRAD work · ' + prettyDay(d) + '</h3><div style="font-size:13.5px"><b>This is exactly what gets sent.</b> No patient names or accession numbers. Your shift work is sent separately.</div>' +
-    '<pre id="vsText" style="white-space:pre-wrap;font-size:12.5px;background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:10px;max-height:40vh;overflow:auto;margin:0"></pre>' +
-    (canSheet ? '<button class="btn btn-primary" id="vsSheet">Send to Lisa\'s sheet (VRAD tabs)</button>' : '<div style="font-size:13px;color:var(--muted)">To send straight to Lisa\'s sheet, enter the sheet group code in Settings.</div>') +
-    '<div class="sheet-actions"><button class="btn btn-quiet" id="vsMail">Email text only</button><button class="btn ' + (canSheet ? 'btn-quiet' : 'btn-primary') + '" id="vsFile">Send file</button></div><div class="links"><button id="vsCancel">Cancel</button></div>';
-  sheet.querySelector('#vsText').textContent = rep.text;
-  const mark = () => { state.vradSent = state.vradSent || {}; state.vradSent[d] = Date.now(); save(); };
-  if(canSheet) sheet.querySelector('#vsSheet').onclick = async (ev) => {
-    const b = ev.currentTarget; b.disabled = true; b.textContent = 'Sending…';
-    try{ await sendToVradSheet(rep.payload); mark(); closeSheet(); render(); toast('Sent to the VRAD tabs. Sending this day again replaces it.'); }
-    catch(e){ b.disabled = false; b.textContent = 'Send to Lisa\'s sheet (VRAD tabs)'; toast((e && e.message && !/fetch|network|load/i.test(e.message) ? e.message : 'Could not reach the VRAD sheet (no internet?).') + ' You can send the file instead.'); }
-  };
-  sheet.querySelector('#vsFile').onclick = () => {
-    mark();
-    try{ navigator.clipboard.writeText(checkerEmail()).then(() => toast('Lisa\'s address is copied: paste it into To'), () => {}); }catch(e){}
-    shareFile(fname, rep.csv, 'text/csv', { title: rep.subject, text: rep.text }).finally(closeSheet);
-  };
-  sheet.querySelector('#vsMail').onclick = () => { mark(); location.href = 'mailto:' + encodeURIComponent(checkerEmail()) + '?subject=' + encodeURIComponent(rep.subject) + '&body=' + encodeURIComponent(rep.text); closeSheet(); };
-  sheet.querySelector('#vsCancel').onclick = closeSheet;
+// ---------- sending a day: one screen, Lisa's sheet first ----------
+// The day's shift work and VRAD work go together, each to its own tabs. The sheet is the way to
+// send; email and file are a fallback for when the sheet can't be reached, since Lisa has to
+// copy those into the sheet by hand.
+function fpOf(x){ const s = JSON.stringify(x); let h = 5381; for(let i = 0; i < s.length; i++) h = (h * 33 + s.charCodeAt(i)) >>> 0; return h.toString(36); }
+function sendParts(d, only){
+  const parts = [], slug = (w) => w.replace(/\W+/g, '-');
+  if(only !== 'vrad' && shiftRows(d).length){ const rep = checkerReport(d); parts.push({ k: 'shift', label: 'Shift work', rep, fp: fpOf(rep.payload), fname: 'dig-productivity-' + slug(rep.who) + '-' + d + '.csv', send: () => sendToSheet(rep.payload) }); }
+  if(only !== 'shift' && vradRows(d).length){ const rep = vradReport(d); parts.push({ k: 'vrad', label: 'VRAD work', rep, fp: fpOf(rep.payload), fname: 'dig-vrad-' + slug(rep.who) + '-' + d + '.csv', send: () => sendToVradSheet(rep.payload) }); }
+  return parts;
 }
+// sheet: on Lisa's sheet as the day is now · changed: sent, then changed · mailed: emailed only ·
+// old: sent before the app told sheet from email apart · none: not sent.
+function sendState(d, parts){
+  parts = parts || sendParts(d); if(!parts.length) return null;
+  const s = (state.sheetSent || {})[d] || {}, m = (state.mailed || {})[d] || {}, old = { shift: (state.sent || {})[d], vrad: (state.vradSent || {})[d] };
+  const at = (o) => Math.max(0, ...parts.map(p => o[p.k + 'At'] || o[p.k] || 0));
+  if(parts.every(p => s[p.k] === p.fp)) return { k: 'sheet', at: at(s) };
+  if(parts.some(p => s[p.k])) return { k: 'changed' };
+  if(parts.some(p => m[p.k])) return { k: 'mailed', at: at(m) };
+  if(at(old)) return { k: 'old', at: at(old) };
+  return { k: 'none' };
+}
+// The button says what it sends.
+function sendLabel(parts){ return 'Send ' + (parts.length > 1 ? 'shift + VRAD work' : parts[0].k === 'vrad' ? 'VRAD work' : 'shift work') + ' to Lisa\'s sheet'; }
+function sentWhen(t){ return (localDay(t) === today() ? 'today ' : prettyDay(localDay(t)) + ', ') + clockOf(t); }
+function sendStateText(d, st){
+  if(!st) return null;
+  if(st.k === 'sheet') return { warn: false, text: '✓ On Lisa\'s sheet · sent ' + sentWhen(st.at) };
+  if(st.k === 'changed') return { warn: true, text: 'Changed since you sent it · tap to send again' };
+  if(st.k === 'mailed') return { warn: true, text: 'Emailed only, not on Lisa\'s sheet · tap to send it there' };
+  if(st.k === 'old') return { warn: false, text: 'Sent ' + sentWhen(st.at) + ' · tap to send to Lisa\'s sheet again' };
+  return { warn: d < today(), text: 'Not on Lisa\'s sheet yet · tap to send' };
+}
+onKey($('sendDay'), () => openSend(current));
+onKey($('sendState'), () => openSend(current));
+// only: 'vrad' from the VRAD panel (VRAD work alone), none from the day (everything on it).
+function openSend(d, only){
+  const parts = sendParts(d, only);
+  if(!parts.length) return toast(only === 'vrad' ? 'No VRAD work on ' + prettyDay(d) + ' yet.' : 'Nothing logged on ' + prettyDay(d) + ' yet.');
+  const sheet = openSheet(), both = parts.length > 1;
+  const goLabel = () => state.sheetCode ? sendLabel(parts) : 'Save code and send';
+  sheet.innerHTML = '<h3>' + sendLabel(parts).replace(' to Lisa\'s sheet', '') + ' · ' + prettyDay(d) + '</h3>' +
+    '<div class="sub" id="snSub"></div>' +
+    '<div id="snCode" class="callout" style="display:grid;gap:8px"' + (state.sheetCode ? ' hidden' : '') + '><div>This phone needs the <b>sheet group code</b> once. Ask Lisa for it (or for her setup link). After that, this button sends straight to the sheet.</div><label class="field"><span>Group code</span><input id="snCodeIn" autocomplete="off" autocapitalize="characters"></label></div>' +
+    '<div id="snErr" class="callout" style="border:1px solid var(--amber)" hidden></div>' +
+    '<button class="btn btn-primary" id="snGo"></button>' +
+    '<details><summary style="cursor:pointer;color:var(--teal);font-weight:600">What gets sent</summary><div style="font-size:13px;color:var(--muted);margin:8px 0">No patient names or accession numbers. Sending a day again replaces it on the sheet.</div><pre id="snText" style="white-space:pre-wrap;font-size:12.5px;background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:10px;max-height:40vh;overflow:auto;margin:0"></pre></details>' +
+    '<div id="snFall" style="display:grid;gap:8px" hidden><div class="note">Only if the sheet won\'t work: Lisa then has to type this into the sheet by hand.</div><div class="sheet-actions" id="snFallBtns"></div></div>' +
+    '<div class="links"><button id="snMore">Sheet not working? Email Lisa instead</button><button id="snCancel">Cancel</button></div>';
+  const st = sendStateText(d, sendState(d, parts));
+  sheet.querySelector('#snSub').textContent = (both ? 'Goes to Lisa\'s sheet: shift work to the shift tabs, VRAD work to the VRAD tabs. ' : parts[0].k === 'vrad' ? 'Goes to the VRAD tabs on Lisa\'s sheet. ' : 'Goes to the shift tabs on Lisa\'s sheet. ') + (st ? st.text.replace(/ · tap.*$/, '').replace(/^✓ /, '') + '.' : '');
+  sheet.querySelector('#snText').textContent = parts.map(p => (both ? '— ' + p.label + ' —\n' : '') + p.rep.text).join('\n\n');
+  const go = sheet.querySelector('#snGo'), err = sheet.querySelector('#snErr'), fall = sheet.querySelector('#snFall');
+  go.textContent = goLabel();
+  const showFall = () => { fall.hidden = false; sheet.querySelector('#snMore').hidden = true; };
+  sheet.querySelector('#snMore').onclick = showFall;
+  go.onclick = async () => {
+    err.hidden = true;
+    if(!state.sheetCode){ const v = sheet.querySelector('#snCodeIn').value.trim(); if(!v) return toast('Enter the group code from Lisa first.'); state.sheetCode = v; save(); }
+    go.disabled = true; go.textContent = 'Sending…';
+    const done = [], failed = [];
+    for(const p of parts){
+      try{ await p.send(); done.push(p); state.sheetSent = state.sheetSent || {}; state.sheetSent[d] = Object.assign({}, state.sheetSent[d], { [p.k]: p.fp, [p.k + 'At']: Date.now() }); save(); }
+      catch(e){ failed.push([p, e && e.message && !/fetch|network|load/i.test(e.message) ? e.message : 'Could not reach the sheet (no internet?).']); }
+    }
+    if(!failed.length){ closeSheet(); render(); toast((both ? 'Shift + VRAD work' : parts[0].label) + ' sent to Lisa\'s sheet. Sending this day again replaces it.'); return; }
+    // A rejected code shouldn't stick: the box comes back to type it again.
+    if(failed.some(f => /group code/.test(f[1]))){ delete state.sheetCode; save(); sheet.querySelector('#snCode').hidden = false; }
+    err.textContent = (done.length ? done.map(p => p.label).join(' and ') + ' sent. ' : '') + failed.map(f => (both ? f[0].label + ' not sent: ' : 'Not sent: ') + f[1]).join(' ') + ' Try again, or email Lisa below.';
+    err.hidden = false; go.disabled = false; go.textContent = done.length ? 'Try again' : goLabel(); render(); showFall();
+  };
+  // Fallback: email text (address filled in) or a file per part through the phone's share menu.
+  const fb = sheet.querySelector('#snFallBtns'), mailed = (ps) => { state.mailed = state.mailed || {}; const m = state.mailed[d] = Object.assign({}, state.mailed[d]); ps.forEach(p => m[p.k] = Date.now()); save(); render(); };
+  const subject = parts.map(p => p.rep.subject).join(' · ');
+  const mailB = document.createElement('button'); mailB.className = 'btn btn-quiet'; mailB.textContent = 'Email text';
+  mailB.onclick = () => { mailed(parts); location.href = 'mailto:' + encodeURIComponent(checkerEmail()) + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(parts.map(p => p.rep.text).join('\n\n')); closeSheet(); };
+  fb.append(mailB);
+  // iPhones only open the share menu straight from the tap: nothing may be awaited before it.
+  parts.forEach(p => { const b = document.createElement('button'); b.className = 'btn btn-quiet'; b.textContent = both ? 'Send ' + p.k + ' file' : 'Send file';
+    b.onclick = () => { mailed([p]); try{ navigator.clipboard.writeText(checkerEmail()).then(() => toast('Lisa\'s address is copied: paste it into To'), () => {}); }catch(e){}
+      shareFile(p.fname, p.rep.csv, 'text/csv', { title: p.rep.subject, text: p.rep.text }).finally(closeSheet); };
+    fb.append(b); });
+  sheet.querySelector('#snCancel').onclick = closeSheet;
+}
+const openVradSend = (d) => openSend(d, 'vrad');
 
 // ---------- settings ----------
 // Merge a parsed schedule into what's stored. A newer export replaces the dates it covers and keeps everything else.
@@ -1713,7 +1759,7 @@ $('settingsBtn').onclick = () => {
   {
     const h = sheet.querySelector('h3');
     const ck = document.createElement('label'); ck.className = 'item';
-    const ct = document.createElement('span'); ct.className = 'ex'; ct.textContent = 'Lisa\'s email (Send file to Lisa)';
+    const ct = document.createElement('span'); ct.className = 'ex'; ct.textContent = 'Lisa\'s email (only if the sheet won\'t work)';
     const ci = document.createElement('input'); ci.type = 'email'; ci.value = checkerEmail(); ci.style.width = '60%';
     ci.onchange = () => { const v = ci.value.trim(); if(!v || v === CHECKER_EMAIL) delete state.checker; else state.checker = v; save(); };
     ck.append(ct, ci); h.parentNode.insertBefore(ck, h);
