@@ -328,9 +328,9 @@ const VRAD = [
   { k: 'er', label: 'ER/INPT', note: 'Usual points, ' + '$10 a point', rate: 10, fits: () => true },
   { k: 'free', label: 'Free Rad', note: 'CT and MR, $10 a point', rate: 10, fits: (r) => CT_MR.test(r.key || '') },
   { k: 'pf', label: 'Office PF', note: 'X-rays, $7 each', rate: 7, each: 'X-ray', fits: (r) => OFFICE_XRAY_KEYS.includes(r.key) },
-  { k: 'office', label: 'Office US/CT/MR', note: 'US $5 a point, CT/MR $10 a point, no cap', rate: 10, fits: (r) => /^us_/.test(r.key || '') || CT_MR.test(r.key || ''),
-    // Ultrasound and CT/MR pay differently, so they're two baskets.
-    part: (r) => /^us_/.test(r.key || '') ? { k: 'office_us', label: 'Office US', rate: 5 } : { k: 'office_ctmr', label: 'Office CT/MR', rate: 10 } },
+  { k: 'office', label: 'Office US/CT/MR', note: 'US, CT and MR, $10 a point, no cap', rate: 10, fits: (r) => /^us_/.test(r.key || '') || CT_MR.test(r.key || ''),
+    // Kept as two baskets (the sheet's DIG column adds both), both at $10 a point.
+    part: (r) => /^us_/.test(r.key || '') ? { k: 'office_us', label: 'Office US', rate: 10 } : { k: 'office_ctmr', label: 'Office CT/MR', rate: 10 } },
   { k: 'mammo', label: 'Mammo', note: 'Screening mammos, $40 each', rate: 40, each: 'screen', fits: (r) => r.key === 'mammo_screening' },
   { k: 'backup', label: 'Back Up', note: 'Usual points, $10 a point', rate: 10, fits: () => true },
 ];
