@@ -119,9 +119,10 @@
     let u = (' ' + String(s || '') + ' ').toUpperCase();
     u = u.replace(/[|‘’'"“”—–_~`]/g, ' ');
     u = u.replace(/HEAD\s*[\/I1L!]\s*BRAIN/g, 'HEAD BRAIN');
+    u = u.replace(/\b[A-Z]{10,}\b/g, unglue).replace(/\b(LEFT|RIGHT|BILAT|LT|RT)(WO|W)\b/g, '$1 $2');
     u = u.replace(/\bCT\s*ANGIO(GRAM|GRAPHY)?\b/g, 'CTA');
     // OCR often glues the contrast code onto the body part: "BRAINW WO", "SPINEWO", "VENOGRAMW".
-    u = u.replace(/\b(BRAIN|HEAD|NECK|FACE|ORBITS?|SINUS(?:ES)?|IACS?|PITUITARY|SPINE|CHEST|ABDOMEN|ABD|PELVIS|EXTREMITY|JOINT|KNEE|SHOULDER|HIP|ANKLE|WRIST|ELBOW|VENOGRAM|ANGIOGRAM)(W\s*\/?\s*O|W)(?=[\s\/&+]|$)/g, '$1 $2');
+    u = u.replace(/\b(BRAIN|HEAD|NECK|FACE|ORBITS?|SINUS(?:ES)?|IACS?|PITUITARY|SPINE|CHEST|ABDOMEN|ABD|PELVIS|EXTREMITY|JOINT|KNEE|SHOULDER|HIP|ANKLE|WRIST|ELBOW|VENOGRAM|ANGIOGRAM|LEFT|RIGHT|BILAT|FOOT|FEMUR|TIBIA|FIBULA|HUMERUS|FOREARM|HAND|LEG)(W\s*\/?\s*O|W)(?=[\s\/&+]|$)/g, '$1 $2');
     u = u.replace(/\bW\s*\/?\s*(AND|&|\+)\s*W\s*\/?\s*O\b|\bWITH\s*(AND|&)\s*WITHOUT\b/g, ' WWO ');
     u = u.replace(/\bW{3,}O\b/g, ' WWO ');
     // "W WO", "W/WO", "W/W/O"
@@ -130,7 +131,12 @@
     u = u.replace(/\bW\s*\/?\s*O\s*(?:AND|&|\+|\/)?\s*W\b\s*\/?|\bWITHOUT\s*(?:AND|&)\s*WITH\b/g, ' WWO ');
     u = u.replace(/\bW\s*\/\s*O\b|\bWITHOUT\b/g, ' WO ');
     u = u.replace(/\bWO\s*\(?\s*C[O0]N(TRAST)?\b/g, ' WO ');
-    u = u.replace(/\bW\s*\/?\s*\(?\s*C[O0]N(TRAST)?\b|\bWITH\s*C[O0]N(TRAST)?\b/g, ' WC ');
+    // With contrast, however it's spelled: W CON, W/ CONTRAST, W IV CON, WITH IV CONTRAST, W CONT, W CN.
+    u = u.replace(/\b(?:W|WITH)\s*\/?\s*\(?\s*(?:IV\s*)?(?:C[O0]N(?:T|TRAST)?|CN)\b/g, ' WC ');
+    // A CT name cut off right after "W" (CT FOOT W): with contrast.
+    u = u.replace(/^\s*(CT\b.*\S)\s+W\s*\/?\s*$/, ' $1 WC ');
+    // Misread foot and tibia/fibula: F00T, FOQT, T1BIA, FIBUIA.
+    u = u.replace(/\bF[O0Q][O0Q]T\b/g, 'FOOT').replace(/\bT[I1L]B[I1L]?A\b/g, 'TIBIA').replace(/\bF[I1L]BU[L1I]A\b/g, 'FIBULA');
     u = u.replace(/\bMRI\b/g, 'MR');
     u = u.replace(/\bMRA\b/g, 'MR MRA');
     u = u.replace(/\bMRV\b/g, 'MR MRV');
@@ -361,7 +367,17 @@
   // Returns {rows:[{exam, accession, examDate, signedDate, ageDays}], workDate}
   // OCR sometimes drops the spaces in an exam name ("CTANGIOHEADANDNECK"). Split long glued words
   // back into known worklist words; leave the word alone if it doesn't split cleanly.
-  const VOCAB = ['SCREENING','LOW','DOSE','LUNG','HEPATOBILIARY','THYROID','SOFT','TISSUE','RENAL','FLUOROSCOPY','ESOPHOGRAM','BARIUM','SWALLOW','MODIFIED','GUIDED','THORACENTESIS','PARACENTESIS','CVC','REMOVAL','TUNNEL','PORT','UPPER','GI','EXTREMITY','NONVASCULAR','PELVIC','EF','WO','ABDOMEN','ANGIOGRAM','ANGIO','AND','ANKLE','AORTA','BILAT','BIOPSY','BRAIN','BREAST','CERVICAL','CHEST','COMPLETE','CON','CONTRAST','CTA','CT','DIAGNOSTIC','ELBOW','EXTREMITY','HEAD','HIP','KNEE','LEFT','LIMITED','LOWER','LUMBAR','MAMMO','MRA','MRI','MR','NECK','ORBITS','PELVIS','PE','RIGHT','SCREENING','SHOULDER','SINUS','SPINE','STONE','THORACIC','TOMO','UPPER','US','VENOGRAM','WITHOUT','WITH','WO','WRIST','W','BI'];
+  const VOCAB = ['SCREENING','LOW','DOSE','LUNG','HEPATOBILIARY','THYROID','SOFT','TISSUE','RENAL','FLUOROSCOPY','ESOPHOGRAM','BARIUM','SWALLOW','MODIFIED','GUIDED','THORACENTESIS','PARACENTESIS','CVC','REMOVAL','TUNNEL','PORT','UPPER','GI','EXTREMITY','NONVASCULAR','PELVIC','EF','WO','ABDOMEN','ANGIOGRAM','ANGIO','AND','ANKLE','AORTA','BILAT','BIOPSY','BRAIN','BREAST','CERVICAL','CHEST','COMPLETE','CON','CONTRAST','CTA','CT','DIAGNOSTIC','ELBOW','EXTREMITY','HEAD','HIP','KNEE','LEFT','LIMITED','LOWER','LUMBAR','MAMMO','MRA','MRI','MR','NECK','ORBITS','PELVIS','PE','RIGHT','SCREENING','SHOULDER','SINUS','SPINE','STONE','THORACIC','TOMO','UPPER','US','VENOGRAM','WITHOUT','WITH','WO','WRIST','W','BI',
+    'FOOT','FEET','TIBIA','TIBA','FIBULA','FEMUR','HUMERUS','FOREARM','HAND','LEG','HEEL','CALCANEUS','TOE','FINGER','THUMB','ARM','FACIAL','MAXILLOFACIAL','MAXIFACIAL','BONES','FACE','JOINT','SACRUM','COCCYX','CLAVICLE','SCAPULA','STERNUM','RIBS','LT','RT'];
+  // Words an exam name is made of. A row whose exam can't be read keeps only these, so nothing
+  // else from the line (a patient's name before the exam) is ever kept.
+  const EXAM_WORDS = new Set(VOCAB.concat(['XR','MG','NM','FL','IR','PET','DXA','DEXA','VUC','MM','CR','STROKE','PERFUSION','PERF','IAC','IACS','ORBIT','SINUSES','PITUITARY','NONCON','IV','CONT',
+    'ABD','PELV','PELVIS','KUB','SKULL','RIB','THORAX','LUMBER','SPINEWO','SINGLE','VIEW','VIEWS','MIN','PORTABLE','ADDENDUM','RUNOFF','PROTOCOL','DUPLEX','DOPPLER','VENOUS','ARTERIAL','CAROTID','RETROPERITONEAL','SCROTUM','TESTICULAR','OB','TRANSVAGINAL','VENOGRAPHY','ANGIOGRAPHY','ARTERIOGRAM','MYELOGRAM','MYELO','ENTEROGRAPHY','UROGRAM','CHOLANGIOGRAM','HEPATIC','LIVER','KIDNEY','KIDNEYS','BLADDER','PROSTATE','PANCREAS','GALLBLADDER','SPLEEN','APPENDIX','TEMPORAL','BONE','MANDIBLE','NASAL','SELLA','INTERNAL','AUDITORY','CANAL','CHEST/ABD','ABD/PELVIS','HEAD/BRAIN','PULMONARY','EMBOLISM','CALCIUM','SCORE','CORONARY','CARDIAC','HEART','LYMPHOSCINTIGRAPHY','GASTRIC','EMPTYING','SCAN','WHOLE','BODY','SURVEY','LIMITED','RETRO','FOLLOW','UP','UNILAT','UNILATERAL','BILATERAL','DIAG','DIAGNOSTIC','ULTRASOUND','TOTAL','KNEES','ANKLES','HIPS','SHOULDERS','WRISTS','HANDS','ELBOWS','EXTREMITIES','RIGHT','LEFT']));
+  function examWordsOnly(text) {
+    return String(text || '').toUpperCase().replace(/HEAD\s*[\/I1L!]\s*BRAIN/g, 'HEAD BRAIN ').replace(/\b([A-Z]{3,})(WO|W)\b/g, (m, a, b) => EXAM_WORDS.has(a) ? a + ' ' + b : m)
+      .replace(/[A-Z]{10,}/g, unglue).replace(/\b(LEFT|RIGHT|BILAT|LT|RT)(WO|W)\b/g, '$1 $2')
+      .split(/[^A-Z0-9\/]+/).filter(w => EXAM_WORDS.has(w) || /^\d+V$/.test(w) || /^[A-Z]*(GRAPHY|GRAM)$/.test(w)).join(' ');
+  }
   function unglue(word) {
     if (word.length < 10 || !/^[A-Z]+$/.test(word)) return word;
     const memo = {};
@@ -379,6 +395,8 @@
     // "USABDOMEN", "NMHEPATOBILIARY", "CTLUNG", "FLFLUOROSCOPY", "IRCVC": split the modality off.
     u = u.replace(/(^|[^A-Z])(CT|MR|US|NM|FL|IR|MG|MM|VUC)(?=(ABD|ANGIO|BREAST|BRAIN|CHEST|IAC|CERV|CVC|DUPLEX|ELBOW|ESOPH|EXTREM|FLUORO|GUIDED|HEAD|HEPATO|KNEE|LUMBAR|LUNG|NECK|PELVI|RENAL|SCREEN|SHOULDER|SOFT|SPINE|THORA|THYROID|UPPER|VENOUS|BARIUM|BONE|CAROTID|DOPPLER|PARACENT|BIOPSY|DRAIN|TUNNEL|PORT|PICC|LOWER|OB|SCROT|TESTI|UTER|RETRO|TRANS|AORTA|STROKE|ORBIT|FACE|SINUS|PET)[A-Z]{0,30})/g, '$1$2 ');
     u = u.replace(/\b[A-Z]{10,}\b/g, unglue);
+    // "LEFTW CON", "RIGHTWO": the side glued to the contrast code.
+    u = u.replace(/\b(LEFT|RIGHT|BILAT|LT|RT)(WO|W)\b/g, '$1 $2');
     // CR (computed radiography) is an X-ray too. Bold dark-mode text runs it into the next word:
     // "CRCHEST", "CRKUB", "CRLEFT SHOULDER", "CRC SPINE", "CRL SPINE".
     u = u.replace(/(^|[^A-Z])CR(?=[CLT] ?SPINE|SI ?JOINT)/g, '$1XR ').replace(/(^|[^A-Z])CRU?(?:L|U)EFT\b/g, '$1XR LEFT');
@@ -567,7 +585,7 @@
       if (!mod) {
         // The accession is clear but the exam name isn't. Keep the row (so it isn't silently lost)
         // with whatever letters survived, and let the reader pick its points.
-        const bits = (tail.match(/[A-Z]{3,}/g) || []).filter(w => !/^(COMPLETE|SIGNED|STAT|NORMAL|FIOLA|FRANK)$/.test(w)).join(' ');
+        const bits = examWordsOnly(tail).split(' ').filter(w => w && !/^(COMPLETE|SIGNED|STAT|NORMAL)$/.test(w)).join(' ');
         tail = 'UNREADABLE ' + bits; mod = { index: 0 }; unreadable = true;
       }
       let exam = tail.slice(mod.index).replace(/[^A-Z0-9\/<>&+\- .()]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -832,7 +850,7 @@
     return !has(normalize(exam), WC);
   }
 
-  const api = { fixAccessions, orbitsNeedsAsk, BREAST_PROC_KEYS, procedureRule, ACCESSION, linkedKey, LATE_DAYS, LATE_BONUS, HARDWARE_BONUS, SPINE_CT_KEYS, daysBetween, DEFAULT_POINTS, normalize, classify, parseWorklist, cleanAccession, accessionKey };
+  const api = { examWordsOnly, fixAccessions, orbitsNeedsAsk, BREAST_PROC_KEYS, procedureRule, ACCESSION, linkedKey, LATE_DAYS, LATE_BONUS, HARDWARE_BONUS, SPINE_CT_KEYS, daysBetween, DEFAULT_POINTS, normalize, classify, parseWorklist, cleanAccession, accessionKey };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DIGMatcher = api;
 })(typeof window !== 'undefined' ? window : globalThis);

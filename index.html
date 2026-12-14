@@ -229,6 +229,16 @@ function load(){
 }
 let state = load();
 function save(){ try{ localStorage.setItem(STORE_KEY, JSON.stringify(state)); }catch(e){ toast('Could not save on this device. Free some storage and try again.'); } }
+// Rows saved as UNREADABLE by older versions kept every word before the exam, which could be part of
+// a patient's name. Keep only exam words, and give the row its exam back when those words name one.
+if(typeof M.examWordsOnly === 'function'){ let fixed = 0;
+  for(const d in state.days) (state.days[d] || []).forEach(r => {
+    if(!/^\s*UNREADABLE\b/i.test(r.exam || '')) return;
+    const words = M.examWordsOnly(r.exam.replace(/^\s*UNREADABLE\s*/i, '')), c = M.classify(words);
+    const exam = c.key ? words : ('UNREADABLE ' + words).trim();
+    if(exam !== r.exam){ r.exam = exam; if(c.key && (!r.key || r.key === 'learned')) r.key = c.key; fixed++; }
+  });
+  if(fixed){ try{ localStorage.setItem(STORE_KEY, JSON.stringify(state)); }catch(e){} } }
 
 const pointsFor = (key) => key === 'cta_linked_pair' && !(key in state.points) ? pointsFor('ct_tavr') : (key in state.points) ? state.points[key] : (M.DEFAULT_POINTS[key] ? M.DEFAULT_POINTS[key][0] : 0);
 const labelFor = (key) => M.DEFAULT_POINTS[key] ? M.DEFAULT_POINTS[key][1] : 'Set by hand';
