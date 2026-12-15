@@ -818,7 +818,9 @@
     const u = normalize(exam);
     if (/BIOP|\bBX\b|ASPIR|\bFNA\b|LOC\s*WIRE|WIRE\s*LOC|LOCALIZ|STEREO/.test(u)) return null;
     // A CTA Chest with the box is linked to a CTA Abd/Pelv, and the other way round: as a TAVR.
+    // A CTA for PE is read on its own: it is never paired, whatever the photo shows.
     const k = classify(exam).key;
+    if (k === 'ct_pe' && /\bPE\b|EMBOL/.test(u)) return null;
     if (k === 'ct_pe' || k === 'cta_abd_pelv') return 'cta_linked_pair';
     const usBreast = /\bUS\b|ULTRASOUND|SONO/.test(u) && /BREAST/.test(u);
     if (usBreast) {
