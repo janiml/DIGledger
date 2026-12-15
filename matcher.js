@@ -425,6 +425,8 @@
 
   // Mend dates the reader garbles: a date run into its time ("11/9/20265:45"), a dot for the
   // space ("11/9/2026.4:40"), and slashes read as 1, 7 or 9 ("411912026", "11797/2026" → 11/9/2026).
+  // Month/day of the dates written with real slashes on the photo being read (see fixDates).
+  let clearDays = null;
   function fixDates(s) {
     // "112020261045": a date with lost slashes runs straight into a time with no colon.
     s = String(s).replace(/(?<![\d\/])([0-9\/|]{4,7}20\d{2})(1[0-2]|0?[1-9])([0-5]\d)(?![\d:])/g, '$1 $2:$3');
@@ -441,6 +443,12 @@
       let day = sep.test(P[2]) ? P.slice(3, -1) : P.slice(2, -1);
       // "12712026": the first slash was lost, not read as a 7 ("12" "7" "1" "2026").
       if (!ok(day) && sep.test(P[2])) day = P.slice(2, -1);
+      // "1214/2026" is 12/4 with its slash read as 1, or 12/14 with its slash lost. Both happen;
+      // the dates on the photo that read cleanly decide (clearDays, set by parseWorklist).
+      else if (P[2] === '1' && ok(P.slice(2, -1)) && clearDays) {
+        const md = (dd) => mo + '/' + Number(dd);
+        if (clearDays.has(md(P.slice(2, -1))) && !clearDays.has(md(day))) day = P.slice(2, -1);
+      }
       if (!sep.test(P[P.length - 1]) || !ok(day)) return blurry;
       return mo + '/' + Number(day) + '/' + y;
     })
@@ -490,6 +498,10 @@
   }
 
   function parseWorklist(text, opts) {
+    clearDays = new Set([...String(text || '').matchAll(/(?<![\d\/])(1[0-2]|0?[1-9])\/([0-3]?\d)\/20\d{2}/g)].map(m => Number(m[1]) + '/' + Number(m[2])));
+    try { return parseWorklistIn(text, opts); } finally { clearDays = null; }
+  }
+  function parseWorklistIn(text, opts) {
     const today = (opts && opts.today) || todayIso();
     const lines = String(text || '').split(/\r?\n/).map(fixAccessions);
     const used = new Set();
@@ -710,7 +722,10 @@
         // An exam a week or more older than its signing is almost always a misread day: "11/13"
         // read as "11/3" (a dropped digit, or "111312026" split the wrong way). If putting the
         // missing 1 or 2 back gives a date that fits, use it. Over a month old: don't trust it.
-        if (mostlyFresh && !r.correction && !r.addendum && r.examDate && r.signedDate && daysBetween(r.examDate, r.signedDate) >= 7) {
+        // On a photo of mostly fresh exams any close fit is used; otherwise (the whole photo misread
+        // the same way, "1214/2026" for 12/14) only one that lands within 2 days of signing: exams are
+        // almost always done the day they're read.
+        if (!r.correction && !r.addendum && r.examDate && r.signedDate && daysBetween(r.examDate, r.signedDate) >= 7) {
           const [y, mo, d] = r.examDate.split('-').map(Number);
           let fixed = null;
           // Blurry digits: try the days one look-alike away (9/0, 8/0, 8/9, 6/8, 5/6, 3/8: "20" for 29),
@@ -733,6 +748,7 @@
           // A misread month ("10/13" for 11/13): the same day in the signing month.
           if (!fixed) { const c = r.signedDate.slice(0, 8) + String(d).padStart(2, '0');
             if (validIso(c) && c <= r.signedDate && daysBetween(c, r.signedDate) < 7) fixed = c; }
+          if (fixed && !mostlyFresh && daysBetween(fixed, r.signedDate) > 2) fixed = null;
           // A real late read looks just like a misread, so the reader decides: keep both dates on the
           // row (dateDoubt) and use the repaired one only as the starting guess.
           const readAge = daysBetween(r.examDate, r.signedDate);
