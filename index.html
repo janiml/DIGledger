@@ -1248,7 +1248,7 @@ function showReview(found, dates, photos){
     // A repaired exam date (dateDoubt) may hide a real late read: if the date as read and the
     // repaired date would score differently, the reader picks.
     const doubt = f.dateDoubt || null;
-    const doubtTxt = doubt ? 'Exam date read as ' + prettyDay(doubt.readDate) + ', ' + doubt.readAge + ' days before it was signed. That may be a misread of a recent date. ' : '';
+    const doubtTxt = doubt ? 'Exam date read as ' + prettyDay(doubt.readDate) + ', ' + doubt.readAge + ' days before it was signed, most likely a misread. ' : '';
     const pr = M.procedureRule(key, f.ageDays, f.addendum);
     const prRead = doubt ? M.procedureRule(key, doubt.readAge, f.addendum) : pr;
     if(pr){
@@ -1259,7 +1259,7 @@ function showReview(found, dates, photos){
     }
     let late = !noLate && f.ageDays != null && f.ageDays >= M.LATE_DAYS;
     let lateAsk = null;
-    if(!noLate && doubt && (doubt.readAge >= M.LATE_DAYS) !== late){ lateAsk = { msg: doubtTxt + 'Was it read late?', readAge: doubt.readAge, fixedAge: f.ageDays }; late = null; }
+    if(!noLate && doubt && (doubt.readAge >= M.LATE_DAYS) !== late){ lateAsk = { msg: doubtTxt + 'Counted as done the day it was read (not late). Change it if it really was read late.', readAge: doubt.readAge, fixedAge: f.ageDays }; late = false; }
     let day = S.creditDay(f.signedDate, f.signedTime, state.schedule && state.schedule.name ? state.schedule.days : null, state.targets);
     if(day && day > today()) day = today();   // never credit a day that hasn't happened
     rows.push({ signed, id, repeat, force: false, photo: f.photo, linked: !!f.linked, choice, choiceMsg, day, signedDate: f.signedDate, exam: f.exam, accession: f.accession, akey: k, key, points, ask: c.ask || null, norm, remember: !(f.unreadable || f.partial || f.guessed), guessed: !!f.guessed, late, lateAsk, ageDays: f.ageDays });
