@@ -328,9 +328,9 @@ const VRAD = [
   { k: 'er', label: 'ER/INPT', note: 'Usual points, ' + '$10 a point', rate: 10, fits: () => true },
   { k: 'free', label: 'Free Rad', note: 'CT and MR, $10 a point', rate: 10, fits: (r) => CT_MR.test(r.key || '') },
   { k: 'pf', label: 'Office PF', note: 'X-rays, $7 each', rate: 7, each: 'X-ray', fits: (r) => OFFICE_XRAY_KEYS.includes(r.key) },
-  { k: 'office', label: 'Office US/CT/MR', note: 'US $5 a point, CT/MR $10 a point, no cap', rate: 10, fits: (r) => /^us_/.test(r.key || '') || CT_MR.test(r.key || ''),
-    // Ultrasound and CT/MR pay differently, so they're two baskets.
-    part: (r) => /^us_/.test(r.key || '') ? { k: 'office_us', label: 'Office US', rate: 5 } : { k: 'office_ctmr', label: 'Office CT/MR', rate: 10 } },
+  { k: 'office', label: 'Office US/CT/MR', note: 'US, CT and MR, $10 a point, no cap', rate: 10, fits: (r) => /^us_/.test(r.key || '') || CT_MR.test(r.key || ''),
+    // Kept as two baskets (the sheet's DIG column adds both), both at $10 a point.
+    part: (r) => /^us_/.test(r.key || '') ? { k: 'office_us', label: 'Office US', rate: 10 } : { k: 'office_ctmr', label: 'Office CT/MR', rate: 10 } },
   { k: 'mammo', label: 'Mammo', note: 'Screening mammos, $40 each', rate: 40, each: 'screen', fits: (r) => r.key === 'mammo_screening' },
   { k: 'backup', label: 'Back Up', note: 'Usual points, $10 a point', rate: 10, fits: () => true },
 ];
@@ -856,7 +856,16 @@ function linkedAccessions(data, canvas){
     const ay = Math.max(0, Math.round(yc - 0.8*hgt)), by = Math.min(H, Math.round(yc + 0.8*hgt));
     let c = 0;
     for(let y = ay; y < by; y++) for(let x = ax; x < bx; x++) c += mask[y*W + x];
-    if(c > 0.15*hgt*hgt) found.add(M.accessionKey(M.cleanAccession(m[0])));
+    if(c <= 0.15*hgt*hgt) return;
+    // A real box stands alone: the accession's first letters and the column just right of the
+    // box are not blue. Color banding from photographing a screen spreads across all of it.
+    let s = 0, sn = 0;
+    const lx1 = Math.round(x0 + 0.5*(x1 - x0)), rx0 = bx, rx1 = Math.min(W, Math.round(bx + 3*hgt));
+    for(let y = ay; y < by; y++){
+      for(let x = Math.max(0, Math.round(x0)); x < lx1; x++){ s += mask[y*W + x]; sn++; }
+      for(let x = rx0; x < rx1; x++){ s += mask[y*W + x]; sn++; } }
+    if(sn && s / sn > 0.5 * c / ((bx - ax) * (by - ay))) return;
+    found.add(M.accessionKey(M.cleanAccession(m[0])));
   });
   return found;
 }
