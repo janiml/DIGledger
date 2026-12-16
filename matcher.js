@@ -320,7 +320,23 @@
   // dropped, and look-alike letters inside the 12 digits ("S" for 5, "O"/"D" for 0, "B" for 8).
   // Only applied to tokens shaped like this worklist's accessions (A + 12 digits starting 000 + 1-3 letters).
   const TO_DIGIT = { O: '0', D: '0', Q: '0', U: '0', I: '1', L: '1', '|': '1', Z: '2', S: '5', G: '6', T: '7', B: '8' };
+  // "AB" accessions (AB + 5 or 6 digits) on a dark screen: digits come out as look-alike letters
+  // ("AB3SAOSS" for AB354055, "ABIS7352" for AB357352). The first digit is almost always 3, so an
+  // I, Y or J there is a 3; a trailing Y or ) is a 3 too. What still can't be read becomes 0: the
+  // exam matters more than an exact number, and a row without one is lost.
+  const AB_DIGIT = { O: '0', D: '0', Q: '0', U: '0', I: '1', L: '1', '|': '1', J: '1', Z: '2', S: '5', E: '5', A: '4', T: '7', G: '6', B: '8' };
+  function fixAbAccession(tok) {
+    const m = /^[A4][B8]([0-9A-Z|)%$&#@]{5,7})$/.exec(tok.toUpperCase());
+    if (!m || (m[1].match(/\d/g) || []).length < 2) return tok;
+    let b = m[1];
+    // Seven after AB: one is a stray mark ("ABA416803" for AB416803). Drop the first letter.
+    if (b.length === 7) { if (!/\D/.test(b)) return tok; b = b.replace(/\D/, ''); }
+    const last = b.length - 1;
+    const body = [...b].map((ch, i) => /\d/.test(ch) ? ch : i === 0 && /[IYJ]/.test(ch) ? '3' : i === last && /[Y)]/.test(ch) ? '3' : AB_DIGIT[ch] || '0').join('');
+    return 'AB' + body;
+  }
   function fixAccessions(line) {
+    line = String(line).replace(/(^|\s)([A4][B8][0-9A-Za-z|)%$&#@]{5,7})(?=\s|$)/g, (m, sp, tok) => sp + fixAbAccession(tok));
     // A stray space inside the number ("400000354167 1H", "00000354 1800LC").
     line = String(line).replace(/(\b[A-Z4-9]?[0-9ODQU]{4,}\d+)\s(\d{1,8}[A-Z0-9]{0,3}\b)/g, (m, a, b) => (a + b).length >= 13 && (a + b).length <= 16 ? a + b : m);
     return line.replace(/\S{12,18}/g, (tok) => {
@@ -359,7 +375,8 @@
   function isoDate(m) {
     let mo = String(m[1]); if (mo.length === 2 && Number(mo) > 12) mo = mo.replace(/[4779]/g, '1');
     // A year past next year is a misread last digit ("2028" for 2026).
-    let y = m[3]; const now = new Date().getFullYear(); if (Number(y) > now + 1) y = String(now);
+    // One more than two years back is too: "2020" for 2026 (a dim 6 reads 0); the app's records start in 2026.
+    let y = m[3]; const now = new Date().getFullYear(); if (Number(y) > now + 1 || Number(y) < now - 1) y = String(now);
     return y + '-' + mo.padStart(2, '0') + '-' + String(m[2]).padStart(2, '0');
   }
 
@@ -430,7 +447,7 @@
   function fixDates(s) {
     // "112020261045": a date with lost slashes runs straight into a time with no colon.
     s = String(s).replace(/(?<![\d\/])([0-9\/|]{4,7}20\d{2})(1[0-2]|0?[1-9])([0-5]\d)(?![\d:])/g, '$1 $2:$3');
-    s = String(s).replace(/(\b|\/)(20\d{2})[._]*(?=\d{1,2}[:.]\d{2})/g, '$1$2 ').replace(/(20\d{2})[._]+(?=\d{1,2}[:.]\d{2})/g, '$1 ');
+    s = String(s).replace(/(\b|\/|(?<![\d\/])[0-9\/|]{4,7})(20\d{2})[._]*(?=\d{1,2}[:.]\d{2})/g, '$1$2 ').replace(/(20\d{2})[._]+(?=\d{1,2}[:.]\d{2})/g, '$1 ');
     return s.replace(/(?<![\d\/])([0-9\/|]{4,7})(20\d{2})\b/g, (m, P, y) => {
       if (/^\d{1,2}\/\d{1,2}\/$/.test(P)) return m;
       const one = (c) => /[1479]/.test(c) ? '1' : c;
@@ -449,6 +466,13 @@
         const md = (dd) => mo + '/' + Number(dd);
         if (clearDays.has(md(P.slice(2, -1))) && !clearDays.has(md(day))) day = P.slice(2, -1);
       }
+      // Slashes read as 1s or lost on a dark screen: "10192026", "101192026", "1019/2026" are all
+      // 10/19, but read just like 10/1 or 10/9. When a clean date on the photo (the list's own Start
+      // Date, usually) is one of the readings and the first guess isn't, take that one.
+      if (clearDays && !(ok(day) && clearDays.has(mo + '/' + Number(day)))) {
+        const alt = [P.slice(2, -1), P.slice(3), P.slice(2), P.slice(3, -1)].find(c => ok(c) && clearDays.has(mo + '/' + Number(c)));
+        if (alt) return mo + '/' + Number(alt) + '/' + y;
+      }
       if (!sep.test(P[P.length - 1]) || !ok(day)) return blurry;
       return mo + '/' + Number(day) + '/' + y;
     })
@@ -458,6 +482,10 @@
       .replace(/(\/20\d{2})\s*([1-9]|1[0-2])([0-5]\d)\s*([AaPp])\.?\s*[Mm]\b/g, '$1 $2:$3 $4m')
       // "11/20/20261045": the date runs into a time with no colon.
       .replace(/(\/20\d{2})(1[0-2]|0?[1-9])([0-5]\d)(?!\d)/g, '$1 $2:$3')
+      // "11/2/2026 1255": the colon lost but the space kept.
+      .replace(/(\/20\d{2}\s+)(1[0-2]|[1-9])([0-5]\d)(?![\d:\/])/g, '$1$2:$3')
+      // "11/2/2026 0:43": a 12-hour clock never shows 0; on a dark screen it's a dim 9.
+      .replace(/(\/20\d{2}\s+)0([:.][0-5]\d)(?!\d)/g, '$19$2')
       // "2:38 pv", "9:10 arn": a smudged am/pm.
       .replace(/(\d[:.]\d{2})\s*([AaPp])(?:[vVnNwW]|r[nm]|rn)\b/g, '$1 $2m')
       // "0:48 am": no 12-hour clock shows 0; on a dark screen it's a dim 9.
@@ -589,7 +617,8 @@
       let unreadable = false, partial = false;
       // An angiogram whose "CT" was clipped off the edge of the photo.
       // A tomo mammogram whose "MG" blurred ("1G", "14G", "£36 TOMO MAMIO SCREENING").
-      const tomo = /\bT[O0][MNL][O0]\s*(?:MA[MNIL1O0S]{1,5}O|[A-Z]{3,7}(?=\s+(?:SCREEN|UNILAT|BILAT|DIAG)))\b/;
+      // "TOMO SCREENING" with the MAMMO lost between them is still a tomo mammogram.
+      const tomo = /\bT[O0][MNL][O0]\s*(?:MA[MNIL1O0S]{1,5}O|[A-Z]{3,7}(?=\s+(?:SCREEN|UNILAT|BILAT|DIAG))|(?=\s+(?:SCREEN|UNILAT|BILAT|DIAG)))\b/;
       if (!mod && tomo.test(tail)) {
         tail = 'MG ' + tail.slice(tail.search(tomo)).replace(tomo, 'TOMO MAMMO'); mod = tail.match(MODALITY_START);
       }
@@ -634,7 +663,9 @@
         const last = stamps[stamps.length - 1];
         // The am/pm, or the whole time, can wrap further down past a smudged line: look one more
         // line down too (never into the next row, which starts with its own accession).
-        const third = lines[i + 2] && !ACCESSION.test(lines[i + 2].toUpperCase()) ? lines[i + 2] : '';
+        // A blank line can sit between (dark screens): look one further then.
+        const k3 = lines[i + 2] != null && !lines[i + 2].trim() ? i + 3 : i + 2;
+        const third = lines[k3] && !ACCESSION.test(lines[k3].toUpperCase()) ? lines[k3] : '';
         const wide = around + '  ' + third;
         // A narrow Job State column puts the signed date on one line and its time ("9:15 am") on the
         // line below, beside the exam's own date and time. Take the last time there that has no date.
@@ -645,8 +676,11 @@
           if (m) { last.marked = true; signedTime = (Number(m[1]) % 12 + (/p/i.test(m[3]) ? 12 : 0)) * 60 + Number(m[2]); }
         }
         if (!last.marked && signedTime != null) {
-          const loose = wide.toUpperCase().replace(/\d{1,2}[:.]\d{2}\s*[AP]\.?M\b/g, ' ').match(/(?:^|\s)([AP])\.?M(?=\s|$)/);
-          if (loose) { let hh = Math.floor(signedTime / 60) % 12; if (loose[1] === 'P') hh += 12; signedTime = hh * 60 + signedTime % 60; }
+          let loose = wide.toUpperCase().replace(/\d{1,2}[:.]\d{2}\s*[AP]\.?M\b/g, ' ').match(/(?:^|\s)([APO])\.?M(?=\s|$)/);
+          // A dim "pm" on a dark screen reads "om", but so can "am": trust it only for 1 to 6 o'clock.
+          const h12 = Math.floor(signedTime / 60) % 12;
+          if (loose && loose[1] === 'O' && !(h12 >= 1 && h12 <= 6)) loose = null;
+          if (loose) { let hh = Math.floor(signedTime / 60) % 12; if (loose[1] !== 'A') hh += 12; signedTime = hh * 60 + signedTime % 60; }
           else { halfTime = (Math.floor(signedTime / 60) % 12) * 60 + signedTime % 60; signedTime = null; }
         }
         // No am/pm: an exam done at 2:56 pm wasn't signed at 6:55 am the same day, so it's 6:55 pm.
@@ -715,6 +749,8 @@
         const stray = Math.max(1, Math.floor(0.15 * rows.length));
         rows.forEach(r => {
           if (!r.signedDate || r.signedDate === '?' || r.signedDate === day) return;
+          // A correction or addendum is signed when it's made, often weeks later.
+          if (r.correction || r.addendum) return;
           if ((c[r.signedDate] || 0) > stray) return;
           // A day either side is real: the edge of a list sorted by time, or a 5-1 shift's night.
           if (Math.abs(daysBetween(r.signedDate, day)) < 2) return;
@@ -823,6 +859,17 @@
       if (r.oneDate && r.examDate && main >= r.examDate) { r.signedDate = main; r.signedTime = null; r.ageDays = daysBetween(r.examDate, main); }
     });
     rows.forEach(r => { if (r.signedDate) dateCounts[r.signedDate] = (dateCounts[r.signedDate] || 0) + 1; });
+    // On a page of mammograms, a row whose name blurred but still shows "SCREENING" or "DIAGNOSTIC"
+    // is one too (dark screens lose the "MG TOMO MAMMO" often).
+    {
+      const isMammo = (r) => /^mammo_/.test(classify(r.exam).key || '');
+      const readable = rows.filter(r => !r.unreadable);
+      if (readable.length >= 3 && readable.filter(isMammo).length * 2 > readable.length) rows.forEach(r => {
+        if (!r.unreadable) return;
+        const kind = /SCREEN/.test(r.exam) ? 'SCREENING' : /DIAG|UNILAT/.test(r.exam) ? 'DIAGNOSTIC' : null;
+        if (kind && !/\b(?:CT|MR|MRI|US|XR|NM|PET)\b/.test(r.exam)) { r.exam = 'MG TOMO MAMMO ' + (/UNILAT/.test(r.exam) ? 'UNILATERAL ' : '') + kind; r.unreadable = false; r.guessedExam = true; }
+      });
+    }
     let workDate = listDate, best = 0;
     if (!workDate) for (const d in dateCounts) if (dateCounts[d] > best) { best = dateCounts[d]; workDate = d; }
     if (!workDate) {

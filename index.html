@@ -902,7 +902,14 @@ function prepareImage(file){
     img.onload = () => {
       // Aim for a long side of ~3000px: shrink big photos, enlarge small ones (up to 3x) so letters
       // are tall enough to read.
-      const target = 3000, long = Math.max(img.naturalWidth, img.naturalHeight);
+      // A dark-theme screen's thin light letters blur away at that size, so read those larger
+      // (~4500px; tested on dark photos: about twice the rows read right). Brightness from a thumbnail.
+      const th = document.createElement('canvas'); th.width = th.height = 48;
+      const tg = th.getContext('2d', { willReadFrequently: true }); tg.drawImage(img, 0, 0, 48, 48);
+      const tp = tg.getImageData(0, 0, 48, 48).data; let tl0 = 0;
+      for(let i=0;i<tp.length;i+=4) tl0 += 0.299*tp[i] + 0.587*tp[i+1] + 0.114*tp[i+2];
+      const darkShot = tl0 / (48*48) < 110;
+      const target = darkShot ? 4500 : 3000, long = Math.max(img.naturalWidth, img.naturalHeight);
       const srcW = img.naturalWidth, srcH = img.naturalHeight;
       const scale = Math.min(3, target / long);
       const w = Math.round(img.naturalWidth*scale), h = Math.round(img.naturalHeight*scale);
