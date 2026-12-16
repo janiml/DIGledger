@@ -715,6 +715,8 @@
         const stray = Math.max(1, Math.floor(0.15 * rows.length));
         rows.forEach(r => {
           if (!r.signedDate || r.signedDate === '?' || r.signedDate === day) return;
+          // A correction or addendum is signed when it's made, often weeks later.
+          if (r.correction || r.addendum) return;
           if ((c[r.signedDate] || 0) > stray) return;
           // A day either side is real: the edge of a list sorted by time, or a 5-1 shift's night.
           if (Math.abs(daysBetween(r.signedDate, day)) < 2) return;
