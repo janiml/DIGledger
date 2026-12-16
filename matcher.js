@@ -701,6 +701,27 @@
         if (r.examDate && r.examDate !== '?' && r.examDate > today) { r.examDate = unFuture(r.examDate, today, r.signedDate !== '?' ? r.signedDate : ref); r.dateRepaired = true; }
       });
     }
+    // One page is one day of reading: the list is set to the day being read, so the rows were
+    // signed that day (a 5-1 shift adds the hours after midnight, on the next date). A signed date
+    // 2 or more days off that only a stray row or two show is a misread ("12/4" for 12/14). A block
+    // of rows on another day is real: a wider date filter shows several days.
+    {
+      // The day most rows show: the rows outnumber the date filter above them, which misreads too.
+      const c = {}; let day = null, bn = 0;
+      rows.forEach(r => { if (r.signedDate && r.signedDate !== '?' && !r.oneDate) c[r.signedDate] = (c[r.signedDate] || 0) + 1; });
+      for (const d in c) if (c[d] > bn || (c[d] === bn && d === listDate)) { bn = c[d]; day = d; }
+      if (!day || bn < 2) day = listDate || day;
+      if (day) {
+        const stray = Math.max(1, Math.floor(0.15 * rows.length));
+        rows.forEach(r => {
+          if (!r.signedDate || r.signedDate === '?' || r.signedDate === day) return;
+          if ((c[r.signedDate] || 0) > stray) return;
+          // A day either side is real: the edge of a list sorted by time, or a 5-1 shift's night.
+          if (Math.abs(daysBetween(r.signedDate, day)) < 2) return;
+          r.signedDate = day; r.oneDate = false; r.dateRepaired = true;
+        });
+      }
+    }
     // A row where the signed date wasn't read has only its exam date. When the other rows on the
     // photo show when they were signed, this one was signed then too, not on its exam date.
     // Blurry dates ('?') borrow from the rest of the photo: the list's date filter, or the date
