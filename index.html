@@ -1064,7 +1064,7 @@ async function runScan(files){
       currentProgress = (m) => { if(m.status === 'recognizing text'){ bar.style.width = Math.max(10, Math.round(m.progress*100)) + '%'; st.textContent = Math.round(m.progress*100) + '%'; } };
       const { data } = await w.recognize(canvas, {}, { text: true, blocks: true });
       currentProgress = null;
-      const parsed = M.parseWorklist(data.text || '', { today: today() });
+      const parsed = M.parseWorklist(data.text || '', { today: today(), day: current });
       const linked = linkedAccessions(data, canvas);
       parsed.rows.forEach(x => { x.linked = linked.has(M.accessionKey(x.accession)); });
       bar.style.width = '100%';

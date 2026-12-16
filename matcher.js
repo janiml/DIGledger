@@ -527,6 +527,10 @@
 
   function parseWorklist(text, opts) {
     clearDays = new Set([...String(text || '').matchAll(/(?<![\d\/])(1[0-2]|0?[1-9])\/([0-3]?\d)\/20\d{2}/g)].map(m => Number(m[1]) + '/' + Number(m[2])));
+    // The day open in the app is most often the day on the photo: it settles a date that reads two
+    // ways ("11132026": 11/13 or 11/3), never one that reads only one way.
+    const hint = opts && /^\d{4}-\d{2}-\d{2}$/.test(opts.day || '') ? opts.day : null;
+    if (hint) clearDays.add(Number(hint.slice(5, 7)) + '/' + Number(hint.slice(8)));
     try { return parseWorklistIn(text, opts); } finally { clearDays = null; }
   }
   function parseWorklistIn(text, opts) {
@@ -554,6 +558,9 @@
     const ranged = /START\s*DA|END\s*DA/i.test(headLines.join(' '));
     const same = headDates.length && headDates.every(d => d === headDates[0]);
     let listDate = same && (!ranged || headDates.length >= 2) ? headDates[0] : null;
+    // Start Date and End Date both read, and the same day: the radiologist set the list to that one
+    // day, so every exam on it was read that day.
+    let listSure = !!(listDate && ranged && headDates.length >= 2);
     const listMaybe = same && !listDate ? headDates[0] : null;
     const dateCounts = {};
     for (let i = 0; i < lines.length; i++) {
@@ -745,7 +752,19 @@
       rows.forEach(r => { if (r.signedDate && r.signedDate !== '?' && !r.oneDate) c[r.signedDate] = (c[r.signedDate] || 0) + 1; });
       for (const d in c) if (c[d] > bn || (c[d] === bn && d === listDate)) { bn = c[d]; day = d; }
       if (!day || bn < 2) day = listDate || day;
-      if (day) {
+      // The list set to one day (Start = End at the top) names the day outright: every row was read
+      // then, whatever its date reads as. Not corrections or addenda (signed when they're made), and
+      // not a row read in the first hours after midnight on the next date (a 5-1 shift's night).
+      if (listSure && listDate <= today) {
+        day = listDate;
+        const next = (() => { const t = new Date(day + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + 1); return t.toISOString().slice(0, 10); })();
+        rows.forEach(r => {
+          if (r.correction || r.addendum) return;
+          if (r.signedDate === next && r.signedTime != null && r.signedTime < 120) return;
+          if (r.signedDate !== day) { r.signedDate = day; r.oneDate = false; r.dateRepaired = true; }
+          if (r.examDate && r.examDate !== '?' && r.examDate > day) r.examDate = day;
+        });
+      } else if (day) {
         const stray = Math.max(1, Math.floor(0.15 * rows.length));
         rows.forEach(r => {
           if (!r.signedDate || r.signedDate === '?' || r.signedDate === day) return;
