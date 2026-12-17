@@ -1554,7 +1554,7 @@ function checkerReport(d){
 // Lisa's Google Sheet: a web address from her sheet's script and the group code. A setup link
 // (the app's address + #sheet=...&code=...) fills both in on a partner's phone in one tap.
 // Lisa's sheet address is built in (it isn't secret: the group code, entered on each phone, is).
-const SHEET_URL = 'https://script.google.com/macros/s/AKfycbxkgwjwJe2vhTa5xwMNp4quzIu08DAIULkwj5mQ7VRlunpEVCSOsBrvyJ4ewdTKj-eOnA/exec';
+const SHEET_URL = 'https://script.google.com/macros/s/AKfycbx5tpzmVLlRc4CxJTuioxA7H2ajhCmSM1spfcfTK0WGaRc0ngFAkz5oKlysrYm2gHjaQA/exec';
 const sheetUrl = () => state.sheetUrl || SHEET_URL;
 const sheetOn = () => !!(sheetUrl() && state.sheetCode);
 async function sendToSheet(payload){
@@ -1564,6 +1564,11 @@ async function sendToSheet(payload){
   if(!out) throw new Error('No answer from the sheet');
   if(!out.ok) throw new Error(out.error === 'nocode' ? 'The sheet has no group code saved yet (Apps Script → Project Settings → Script properties: GROUP_CODE).' : out.error === 'code' ? 'The sheet didn\'t accept the group code "' + state.sheetCode + '". Check the code with Lisa.' : 'The sheet said: ' + out.error);
 }
+// The sheet's earlier address runs a script from before VRAD: a phone that saved it moves to the
+// current one, so its VRAD work isn't turned away.
+const OLD_SHEET_URLS = ['https://script.google.com/macros/s/AKfycbxkgwjwJe2vhTa5xwMNp4quzIu08DAIULkwj5mQ7VRlunpEVCSOsBrvyJ4ewdTKj-eOnA/exec'];
+if(OLD_SHEET_URLS.includes(state.sheetUrl) || state.sheetUrl === SHEET_URL){ delete state.sheetUrl; save(); }
+if(OLD_SHEET_URLS.includes(state.vradSheetUrl)){ delete state.vradSheetUrl; save(); }
 (function sheetSetupFromLink(){
   const h = new URLSearchParams(location.hash.slice(1));
   // A link ending in #code=XXXX sets up Lisa's built-in sheet; #sheet=...&code=... a different one.
@@ -1571,7 +1576,7 @@ async function sendToSheet(payload){
   if(vr && /^https:\/\/script\.google(usercontent)?\.com\//.test(vr)){ state.vradSheetUrl = vr; save(); if(!h.get('code')) setTimeout(() => toast('The VRAD sheet is set up on this phone'), 600); }
   if(!h.get('code')){ if(vr) history.replaceState(null, '', location.pathname + location.search); return; }
   const url = h.get('sheet');
-  if(!url || /^https:\/\/script\.google(usercontent)?\.com\//.test(url)){ if(url && url !== SHEET_URL) state.sheetUrl = url; state.sheetCode = h.get('code').trim(); save(); setTimeout(() => toast('Lisa\'s sheet is set up on this phone'), 600); }
+  if(!url || /^https:\/\/script\.google(usercontent)?\.com\//.test(url)){ if(url && url !== SHEET_URL && !OLD_SHEET_URLS.includes(url)) state.sheetUrl = url; state.sheetCode = h.get('code').trim(); save(); setTimeout(() => toast('Lisa\'s sheet is set up on this phone'), 600); }
   history.replaceState(null, '', location.pathname + location.search);
 })();
 // ---------- sending VRAD work: its own report and its own sheet ----------
