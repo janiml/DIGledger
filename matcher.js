@@ -182,6 +182,8 @@
     if (has(u, /\bTAVR\b|\bTAVI\b/)) return { key: 'ct_tavr' };
     if (has(u, /\bTEVAR\b/)) return { key: has(u, /ABD|PELV/) ? 'ct_tevar_cap' : 'ct_tevar_chest' };
     if (has(u, /RUN\s*-?\s*OFF/)) return { key: 'cta_runoff' };
+    // "CT ANGIO LE BILAT": both legs is the lower extremity runoff.
+    if (has(u, /\bCTA\b|ANGIO/) && has(u, /\bB?LE\b|LOWER\s*EXT/) && has(u, /\bBI?LAT|\bBIL\b|\bBLE\b/)) return { key: 'cta_runoff' };
     if (has(u, /CORONARY|\bCCTA\b/)) return { key: 'cta_coronary' };
     if (has(u, /CALCIUM|\bCA\s*SCORE|CAC\b/)) return { key: 'ct_calcium' };
     if (has(u, /WATCHMAN|\bLAA\b|ATRIAL\s*APPEND/)) return { key: 'cta_watchman' };
