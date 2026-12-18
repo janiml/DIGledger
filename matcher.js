@@ -501,7 +501,9 @@
     s = fixDates(s);
     return [...String(s).matchAll(DATE_TIME)].map(m => ({ d: isoDate(m), t: clock(m[4], m[5], m[6]),
         marked: !!m[6] || (m[4] != null && (Number(m[4]) > 12 || Number(m[4]) === 0 || /^0\d/.test(m[4]))) }))
-      .map(x => /-00-00$|-\d\d-00$|-00-\d\d$/.test(x.d) ? Object.assign(x, { d: '?' }) : x)   // a 0 day or month ("12/0/2026": a dim 9) is a blurry date; keep its time.filter(x => x.d === '?' || validIso(x.d))
+      .map(x => /-00-00$|-\d\d-00$|-00-\d\d$/.test(x.d) ? Object.assign(x, { d: '?' }) : x)
+      // A day that doesn't exist ("12/47": a dim 1 read as 4) is a blurry date too; keep its time.
+      .map(x => x.d !== '?' && !validIso(x.d) ? Object.assign(x, { d: '?' }) : x)   // a 0 day or month ("12/0/2026": a dim 9) is a blurry date; keep its time.filter(x => x.d === '?' || validIso(x.d))
       .sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : (a.t ?? -1) - (b.t ?? -1));
   }
 
