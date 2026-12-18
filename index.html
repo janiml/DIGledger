@@ -1084,7 +1084,7 @@ async function runScan(files){
           m.textContent = 'The signed time didn\'t read on ' + noTime + ' of ' + parsed.rows.length + ' rows. The photo is probably at an angle: retake it with the phone straight in front of the screen. Times decide SOS and helper pay; points are fine either way.';
           r.append(m);
         }
-        photos.push({ name: files[i].name || ('Photo ' + (i+1)), n: parsed.rows.length, i, long: Math.max(canvas.srcW, canvas.srcH), w: canvas.srcW, h: canvas.srcH, kb: Math.round(files[i].size / 1024) });
+        photos.push({ name: files[i].name || ('Photo ' + (i+1)), n: parsed.rows.length, of: parsed.listCount && parsed.listCount < PHOTO_ROWS ? parsed.listCount : PHOTO_ROWS, i, long: Math.max(canvas.srcW, canvas.srcH), w: canvas.srcW, h: canvas.srcH, kb: Math.round(files[i].size / 1024) });
         parsed.rows.forEach(x => { x.photo = i; found.push(x); });
         if(parsed.workDate) dates[parsed.workDate] = (dates[parsed.workDate]||0) + parsed.rows.length;
       }
@@ -1327,12 +1327,13 @@ function showReview(found, dates, photos){
   const dupNote = document.createElement('div'); dupNote.className = 'note';
   const askNote = document.createElement('div'); askNote.className = 'callout';
   const list = document.createElement('div'); list.className = 'list';
-  // Each worklist page holds PHOTO_ROWS rows; a photo that reads fewer probably missed some.
-  const short = (photos || []).filter(p => p.n < PHOTO_ROWS);
+  // Each worklist page holds PHOTO_ROWS rows (fewer when the list's "4 Reports / 4 Exams" header
+  // says so); a photo that reads fewer probably missed some.
+  const short = (photos || []).filter(p => p.n < (p.of || PHOTO_ROWS));
   if(short.length){
     const sn = document.createElement('div'); sn.className = 'callout';
     const small = short.filter(p => p.long && p.long < 2500);
-    sn.textContent = short.map(p => p.name + ': read ' + p.n + ' of ' + PHOTO_ROWS + ' rows').join('; ') + '. Unless that\'s the last page, some rows were missed. Retake that photo closer and straight on, or add the missing exams by hand.'
+    sn.textContent = short.map(p => p.name + ': read ' + p.n + ' of ' + (p.of || PHOTO_ROWS) + ' rows').join('; ') + '. Unless that\'s the last page, some rows were missed. Retake that photo closer and straight on, or add the missing exams by hand.'
       + (small.length ? ' ' + small.map(p => p.name + ' arrived small (' + p.w + '×' + p.h + ')').join('; ') + ', so the text is blurry. Taking the photo here with the camera gives the full-size picture.' : '');
     sheet.append(sn);
   }

@@ -384,7 +384,7 @@
   // Returns {rows:[{exam, accession, examDate, signedDate, ageDays}], workDate}
   // OCR sometimes drops the spaces in an exam name ("CTANGIOHEADANDNECK"). Split long glued words
   // back into known worklist words; leave the word alone if it doesn't split cleanly.
-  const VOCAB = ['SCREENING','LOW','DOSE','LUNG','HEPATOBILIARY','THYROID','SOFT','TISSUE','RENAL','FLUOROSCOPY','ESOPHOGRAM','BARIUM','SWALLOW','MODIFIED','GUIDED','THORACENTESIS','PARACENTESIS','CVC','REMOVAL','TUNNEL','PORT','UPPER','GI','EXTREMITY','NONVASCULAR','PELVIC','EF','WO','ABDOMEN','ANGIOGRAM','ANGIO','AND','ANKLE','AORTA','BILAT','BIOPSY','BRAIN','BREAST','CERVICAL','CHEST','COMPLETE','CON','CONTRAST','CTA','CT','DIAGNOSTIC','ELBOW','EXTREMITY','HEAD','HIP','KNEE','LEFT','LIMITED','LOWER','LUMBAR','MAMMO','MRA','MRI','MR','NECK','ORBITS','PELVIS','PE','RIGHT','SCREENING','SHOULDER','SINUS','SPINE','STONE','THORACIC','TOMO','UPPER','US','VENOGRAM','WITHOUT','WITH','WO','WRIST','W','BI',
+  const VOCAB = ['SCREENING','LOW','DOSE','LUNG','HEPATOBILIARY','THYROID','SOFT','TISSUE','RENAL','FLUOROSCOPY','ESOPHOGRAM','BARIUM','SWALLOW','MODIFIED','GUIDED','THORACENTESIS','PARACENTESIS','CVC','REMOVAL','TUNNEL','PORT','UPPER','GI','EXTREMITY','NONVASCULAR','PELVIC','EF','WO','ABDOMEN','ANGIOGRAM','ANGIO','AND','ANKLE','AORTA','BILAT','BIOPSY','BRAIN','BREAST','CERVICAL','CHEST','COMPLETE','CON','CONTRAST','CONTR','CTA','CT','DIAGNOSTIC','ELBOW','EXTREMITY','HEAD','HIP','KNEE','LEFT','LIMITED','LOWER','LUMBAR','MAMMO','MRA','MRI','MR','NECK','ORBITS','PELVIS','PE','RIGHT','SCREENING','SHOULDER','SINUS','SPINE','STONE','THORACIC','TOMO','UPPER','US','VENOGRAM','WITHOUT','WITH','WO','WRIST','W','BI',
     'FOOT','FEET','TIBIA','TIBA','FIBULA','FEMUR','HUMERUS','FOREARM','HAND','LEG','HEEL','CALCANEUS','TOE','FINGER','THUMB','ARM','FACIAL','MAXILLOFACIAL','MAXIFACIAL','BONES','FACE','JOINT','SACRUM','COCCYX','CLAVICLE','SCAPULA','STERNUM','RIBS','LT','RT'];
   // Words an exam name is made of. A row whose exam can't be read keeps only these, so nothing
   // else from the line (a patient's name before the exam) is ever kept.
@@ -410,6 +410,9 @@
 
   function fixXr(u) {
     // "USABDOMEN", "NMHEPATOBILIARY", "CTLUNG", "FLFLUOROSCOPY", "IRCVC": split the modality off.
+    // Bold dark-mode text reads MR as "WR" or "NR": "WRBRAINWITHOUT", "WRLSPINEWITHOUTCONTR".
+    u = u.replace(/(^|[^A-Z])(?:WR|NR|IIR)(?=\s?(?:BRAIN|HEAD|[LCT]\s?SPINE|LUMBAR|CERV|THORA|KNEE|SHOULDER|HIP|ANKLE|WRIST|ELBOW|ABD|PELVI|ORBIT|IAC|BREAST|PROSTATE|LIVER|NECK|FACE|ANGIO|FOOT|HAND|MRCP))/g, '$1MR');
+    u = u.replace(/(^|[^A-Z])MR(?=[LCT]SPINE)/g, '$1MR ').replace(/(^|[^A-Z])MR ([LCT])SPINE/g, '$1MR $2 SPINE');
     u = u.replace(/(^|[^A-Z])(CT|MR|US|NM|FL|IR|MG|MM|VUC)(?=(ABD|ANGIO|BREAST|BRAIN|CHEST|IAC|CERV|CVC|DUPLEX|ELBOW|ESOPH|EXTREM|FLUORO|GUIDED|HEAD|HEPATO|KNEE|LUMBAR|LUNG|NECK|PELVI|RENAL|SCREEN|SHOULDER|SOFT|SPINE|THORA|THYROID|UPPER|VENOUS|BARIUM|BONE|CAROTID|DOPPLER|PARACENT|BIOPSY|DRAIN|TUNNEL|PORT|PICC|LOWER|OB|SCROT|TESTI|UTER|RETRO|TRANS|AORTA|STROKE|ORBIT|FACE|SINUS|PET)[A-Z]{0,30})/g, '$1$2 ');
     u = u.replace(/\b[A-Z]{10,}\b/g, unglue);
     // "LEFTW CON", "RIGHTWO": the side glued to the contrast code.
@@ -896,7 +899,10 @@
       if (any) workDate = isoDate(any);
     }
     if (!workDate || workDate > today) workDate = today;
-    return { rows, workDate };
+    // "4 Reports / 4 Exams (12/17 - 12/17)": how many rows the whole list holds.
+    const cm = lines.slice(0, Math.max(1, firstRow < 0 ? lines.length : firstRow)).join(' ').match(/(\d{1,4})\s*Reports?\s*\/\s*(\d{1,4})\s*Exams?/i);
+    const listCount = cm ? Number(cm[2]) : null;
+    return { rows, workDate, listCount };
   }
 
   // Key used to spot the same exam across overlapping screenshots, tolerant of OCR noise in the leading zeros.
