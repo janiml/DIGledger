@@ -234,6 +234,8 @@ function summaryNames(ss, p, who) {
   const add = who.filter((w, i) => have.indexOf(w) < 0 && who.indexOf(w) === i); if (!add.length) return;
   const totRow = SUM_ROW + have.indexOf('Total');
   sh.insertRowsBefore(totRow, add.length);
+  // New rows can pick up the bold of the Total row next to them: names stay plain.
+  sh.getRange(totRow, 1, add.length, SUM_HEAD.length).setFontWeight('normal');
   const P = "'Points " + p.name + "'!", V = "'VRAD " + p.name + "'!", H = "'Helper Shift " + p.name + "'!";
   const at = (T, label, nameRow, r, k) => '=IFERROR(INDEX(' + T + '$A:$ZZ,MATCH("' + label + '",' + T + '$A:$A,0),MATCH($A' + r + ',' + T + '$' + nameRow + ':$' + nameRow + ',0)' + (k ? '+' + k : '') + '),0)';
   add.forEach((w, i) => {
