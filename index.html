@@ -1122,6 +1122,8 @@ const examId = (accession, exam, signed) => {
 const clockText = (m) => { const hh = Math.floor(m/60), mm = String(m%60).padStart(2,'0'); return ((hh+11)%12+1) + ':' + mm + (hh < 12 ? ' am' : ' pm'); };
 const signedOf = (f) => f.signedDate && f.signedTime != null ? f.signedDate + ' ' + f.signedTime : null;
 const PHOTO_ROWS = 20;
+// "2026-12-18" -> "Dec 18, 2026" for email subjects.
+const mailDay = (d) => { const [y, m, dd] = d.split('-').map(Number); return ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][m - 1] + ' ' + dd + ', ' + y; };
 
 function showReview(found, dates, photos){
   const sheet = $('sheetBody');
@@ -1550,7 +1552,9 @@ function checkerReport(d){
       officeXrays: money ? money.officeXray || 0 : 0, officeUsPts: money ? money.officeUs || 0 : 0, officeTimes: offT },
     rows: rows.map(r => ({ time: r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', category: cat(r), points: entryPts(r), late: !!r.late && !officeKind(r), source: r.source || '', sos: isSos(d, r.signed), helper: isHelper(d, r.signed), office: !tg && officeKind(r) ? officeKind(r) : '' })) };
   if(hardwareOn(d)) payload.rows.push({ time: '', category: 'Spine CT hardware x' + hardwareOn(d), points: hardwareOn(d) * M.HARDWARE_BONUS, late: false, source: 'manual' });
-  return { subject: 'DIG productivity: ' + who + ', ' + d + ' · ' + total + ' pts', text: lines.join('\n'), csv: csv.join('\n') + '\n', who, payload };
+  // Subject: "Ware Dec 18, 2026 1-9 211 points" (the shift as the schedule names it, without "SHIFT").
+  const shortShift = shiftsOn(d).map(x => String(x).replace(/^SHIFT\s+/i, '')).join(', ');
+  return { subject: who + ' ' + mailDay(d) + ' ' + (shortShift || (tg ? '' : 'off')) + (shortShift || !tg ? ' ' : '') + total + ' points', text: lines.join('\n'), csv: csv.join('\n') + '\n', who, payload };
 }
 // Lisa's Google Sheet: a web address from her sheet's script and the group code. A setup link
 // (the app's address + #sheet=...&code=...) fills both in on a partner's phone in one tap.
@@ -1601,7 +1605,7 @@ function vradReport(d){
   const payload = { who, vday: d, vrad: true,
     options: pay.map(b => ({ option: b.o.label, times: times(b.o.k0), exams: b.n, points: b.pts, rate: b.o.rate, per: b.o.each || 'point', dollars: b.dollars })),
     rows: rows.map(r => ({ time: r.signed ? time(r) : '', option: vradBasket(r).label, category: cat(r), points: entryPts(r), late: !!r.late && !vradFlat(r), dollars: vradDollars(r), source: r.source || '' })) };
-  return { subject: 'DIG VRAD: ' + who + ', ' + d + ' · $' + tot, text: lines.join('\n'), csv: csv.join('\n') + '\n', who, payload };
+  return { subject: who + ' ' + mailDay(d) + ' VRAD $' + tot, text: lines.join('\n'), csv: csv.join('\n') + '\n', who, payload };
 }
 async function sendToVradSheet(payload){
   const res = await fetch(vradSheetUrl(), { method: 'POST', body: JSON.stringify(Object.assign({ code: state.sheetCode }, payload)) });
