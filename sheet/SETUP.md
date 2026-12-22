@@ -103,3 +103,20 @@ The **DIG Ledger** menu (reload the sheet after updating the script):
   numbers once it's paid. Days sent later still go to Days and VRAD Days, but a locked month
   doesn't change.
 - **Tidy tab order**: puts the tabs back in order if they get moved around.
+
+## Helper shift sign-ups (SignUpGenius)
+
+The helper shift's base pay ($700, set on each period's Pay Summary) goes only to the person
+signed up on SignUpGenius for that evening. Points signed 6–9 PM still pay $7 each to whoever read them.
+
+1. On the **Helpers** tab, put `SignUpGenius link` in **A1** and the sign-up's public link
+   (`https://www.signupgenius.com/go/...`) in **B1**. When a new sign-up is made for the next
+   block of weekends, paste its link over the old one: dates already read are kept.
+2. Run **DIG Ledger → Build pay tabs**. The script reads who signed up for each evening into the
+   Helpers tab (date and last name only, never emails) and the Helper Shift tab counts each
+   person's signed-up evenings, up to today, as shifts worked. It reads the sign-up again every
+   few hours when someone sends, so late sign-ups are picked up.
+3. The last name on SignUpGenius has to match the name on the schedule (e.g. "Kim").
+
+If there's an older Helpers tab with a pasted export, clear it first: the script writes the list itself.
+
