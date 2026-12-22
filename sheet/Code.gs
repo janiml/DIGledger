@@ -281,6 +281,8 @@ function summaryNames(ss, p, who) {
   // newer columns (On-site, Drive, Shift diff) too.
   const all = names.concat(add), W = SUM_HEAD.length;
   sh.getRange(SUM_ROW - 1, 1, 1, W).setValues([SUM_HEAD]).setFontWeight('bold');
+  // The names stay in view while scrolling right, and the header stays in view while scrolling down.
+  sh.setFrozenRows(SUM_ROW - 1); sh.setFrozenColumns(1);
   const P = "'Points " + p.name + "'!", V = "'VRAD " + p.name + "'!", H = "'Helper Shift " + p.name + "'!";
   const at = (T, label, nameRow, r, k) => '=IFERROR(INDEX(' + T + '$A:$ZZ,MATCH("' + label + '",' + T + '$A:$A,0),MATCH($A' + r + ',' + T + '$' + nameRow + ':$' + nameRow + ',0)' + (k ? '+' + k : '') + '),0)';
   // On-site, drive and shift diff dollars: summed from the Days tab over the pay period.
