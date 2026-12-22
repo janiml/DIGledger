@@ -270,6 +270,14 @@ function summaryNames(ss, p, who) {
   const sh = ss.getSheetByName('Pay Summary ' + p.name);
   const n = sh.getLastRow(), have = sh.getRange(SUM_ROW, 1, Math.max(n - SUM_ROW + 1, 1), 1).getDisplayValues().map(x => x[0]);
   let totRow = SUM_ROW + have.indexOf('Total');
+  // A row for someone not paid on-site, drive or shift diff who has never sent anything (added from
+  // the schedule by an older version) is taken off.
+  const sent = (t) => { const x = ss.getSheetByName(t); return x && x.getLastRow() > 1 ? x.getRange(2, 3, x.getLastRow() - 1, 1).getDisplayValues().map(r => r[0]) : []; };
+  const anySent = sent('Days').concat(sent('VRAD Days'));
+  for (let i = totRow - SUM_ROW - 1; i >= 0; i--) {
+    const w = have[i];
+    if (w && NO_EXTRAS.indexOf(w.toLowerCase()) >= 0 && anySent.indexOf(w) < 0 && who.indexOf(w) < 0) { sh.deleteRow(SUM_ROW + i); have.splice(i, 1); totRow--; }
+  }
   const names = have.slice(0, totRow - SUM_ROW).filter(Boolean);
   const add = who.filter((w, i) => names.indexOf(w) < 0 && who.indexOf(w) === i);
   if (add.length) {
@@ -468,7 +476,10 @@ function helperPtsOn(ss, day) {
 // On-site, drive and shift diff for days sent before the app sent them: worked out from the
 // shift saved on the Days row, by the app's rules (schedule.js shiftExtras). Only blank cells
 // are filled; a day the app sent keeps the app's numbers.
+// Radiologists not paid on-site, drive or shift diff (as in the app's schedule.js).
+const NO_EXTRAS = ['calimano', 'wolkstein'];
 function extrasFor(shift, day, who) {
+  if (NO_EXTRAS.indexOf(String(who).trim().toLowerCase()) >= 0) return [0, 0, 0];
   const list = String(shift || '').split(/\s*,\s*/).map(a => a.replace(/\s+/g, ' ').trim().toUpperCase());
   const [y, m, d] = day.split('-').map(Number), dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay(), weekday = dow >= 1 && dow <= 5;
   const has = (re) => list.some(a => re.test(a));

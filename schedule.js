@@ -36,12 +36,15 @@
     { re: /^SHIFT 5-1\b/, weekday: true, pay: 600 },
     { re: /^(WE|HOL) 4-1\b/, pay: 600 },
   ];
+  // Radiologists not paid on-site, drive or shift diff.
+  const NO_EXTRAS = ['calimano', 'wolkstein'];
   // The day's flat pay from its schedule: { onsite, drive, diff, total, items: [{ label, dollars }] }.
   function shiftExtras(assignments, day, who) {
     const list = (assignments || []).map(a => clean(a).toUpperCase());
     const [y, m, d] = String(day).split('-').map(Number), dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
     const weekday = dow >= 1 && dow <= 5;
     const out = { onsite: 0, drive: 0, diff: 0, total: 0, items: [] };
+    if (NO_EXTRAS.indexOf(clean(who).toLowerCase()) >= 0) return out;
     if (list.some(a => ONSITE.test(a))) { out.onsite = ONSITE_PAY; out.items.push({ label: 'On-site', dollars: ONSITE_PAY }); }
     for (const x of DRIVES) if ((!x.who || clean(who).toLowerCase() === x.who.toLowerCase()) && list.some(a => x.re.test(a)) && x.pay > out.drive) {
       out.drive = x.pay; out.items = out.items.filter(i => !/drive/.test(i.label)); out.items.push({ label: x.label, dollars: x.pay }); }
