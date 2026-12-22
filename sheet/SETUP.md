@@ -76,7 +76,8 @@ four tabs, newest period first, in one tab color per period:
   **Shift diff**, and **Total owed**. On-site ($200: DIC Mammo, LC Hosp, LC Mammo, NFR IR, NFR Mammo,
   NFR Hosp, VIP, INV), Drive ($75 to Lake City; Ruoss to NFR Mammo $200) and Shift diff (Mon–Fri 3-11
   $400, Mon–Fri 5-1 $600, Sat/Sun/holiday 4-1 $600) come from the app with each day sent, from that
-  day's schedule. They're paid once per shift day, on days that were sent.
+  day's schedule. They're paid once per shift day, on days that were sent. Days sent before this
+  was added get them from the shift saved on their Days row when you run **DIG Ledger → Build pay tabs**.
 - **Points <Month Year>**: points over target (already capped) per radiologist per day, daily
   points and money, monthly totals and pay.
 - **VRAD <Month Year>**: VRAD pay in dollars under DIG (office US/CT/MR), DIG XR (office

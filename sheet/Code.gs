@@ -459,9 +459,33 @@ function helperPtsOn(ss, day) {
 }
 
 // For days sent before the pay tabs existed: makes the tabs for every pay period with work.
+// On-site, drive and shift diff for days sent before the app sent them: worked out from the
+// shift saved on the Days row, by the app's rules (schedule.js shiftExtras). Only blank cells
+// are filled; a day the app sent keeps the app's numbers.
+function extrasFor(shift, day, who) {
+  const list = String(shift || '').split(/\s*,\s*/).map(a => a.replace(/\s+/g, ' ').trim().toUpperCase());
+  const [y, m, d] = day.split('-').map(Number), dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay(), weekday = dow >= 1 && dow <= 5;
+  const has = (re) => list.some(a => re.test(a));
+  const onsite = has(/^(DIC MAMMO|LC HOSP|LC MAMMO|NFR ?- ?IR\b(?!.*\(OFF\))|NFR MAMMO|NFR HOSP|VIP|INV\b)/) ? 200 : 0;
+  let drive = has(/^LC (HOSP|MAMMO)\b/) ? 75 : 0;
+  if (String(who).trim().toLowerCase() === 'ruoss' && has(/^NFR MAMMO\b/)) drive = Math.max(drive, 200);
+  let diff = 0;
+  if (weekday && has(/^SHIFT 3-11\b/)) diff = 400;
+  if (weekday && has(/^SHIFT 5-1\b/)) diff = 600;
+  if (has(/^(WE|HOL) 4-1\b/)) diff = 600;
+  return [onsite, drive, diff];
+}
+function backfillExtras(ss) {
+  const sh = ss.getSheetByName('Days'); if (!sh || sh.getLastRow() < 2) return;
+  tab(ss, 'Days', DAYS_HEAD);
+  const n = sh.getLastRow() - 1, v = sh.getRange(2, 1, n, DAYS_HEAD.length).getDisplayValues();
+  const out = v.map(r => r[20] === '' && r[21] === '' && r[22] === '' && /^\d{4}-\d{2}-\d{2}$/.test(r[0]) ? extrasFor(r[3], r[0], r[2]) : [r[20], r[21], r[22]]);
+  sh.getRange(2, 21, n, 3).setValues(out);
+}
+
 function buildPayTabs() {
   const ss = SpreadsheetApp.getActiveSpreadsheet(), seen = {};
-  combineExamTabs(ss);
+  combineExamTabs(ss); backfillExtras(ss);
   ['Days', 'VRAD Days'].forEach(t => {
     const sh = ss.getSheetByName(t); if (!sh || sh.getLastRow() < 2) return;
     sh.getRange(2, 1, sh.getLastRow() - 1, 3).getDisplayValues().forEach(r => {
