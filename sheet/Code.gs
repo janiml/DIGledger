@@ -25,6 +25,8 @@
  *   Pay Summary <Month Year>   that period's rates, and one row per radiologist with all pay owed
  *                              (shift, VRAD, helper, on-site, drive and shift diff)
  *   Pay Rates                  rates for new pay periods (each period keeps its own copy)
+ *   Schedule                   the group schedule (from the app's schedule.csv), one row per
+ *                              radiologist per day with its on-site, drive and shift diff pay
  * They're formulas over Days and VRAD Days, made when a day is first sent, so they stay current
  * when a day is sent again. Notes typed into them are kept. DIG Ledger → Build pay tabs makes
  * them for days sent before this version; DIG Ledger → Lock this month turns a paid month into
@@ -112,7 +114,7 @@ function dropDay(sh, day, col, val) {
 
 // Older scripts kept each radiologist's exams on a tab of their own ("Ware", "VRAD Ware"). Move
 // those rows into the shared Exams and VRAD Exams tabs, with the name, and remove the old tabs.
-const KNOWN_TABS = ['Days', 'VRAD Days', 'Months', 'VRAD Months', 'Pay Rates', 'Helpers', 'Exams', 'VRAD Exams'];
+const KNOWN_TABS = ['Schedule', 'Days', 'VRAD Days', 'Months', 'VRAD Months', 'Pay Rates', 'Helpers', 'Exams', 'VRAD Exams'];
 function combineExamTabs(ss) {
   ss.getSheets().forEach(sh => {
     const name = sh.getName();
@@ -242,7 +244,8 @@ function payTabs(ss, day, who) {
   const fresh = !sum;
   summaryTab(ss, p);
   helperTab(ss, p, who, day); vradTab(ss, p, who); pointsTab(ss, p, who);
-  summaryNames(ss, p, who);
+  loadSchedule(ss, false);
+  summaryNames(ss, p, who.concat(scheduledNames(ss, p)));
   if (fresh) tidyTabs(ss);
 }
 
@@ -282,12 +285,13 @@ function summaryNames(ss, p, who) {
   const at = (T, label, nameRow, r, k) => '=IFERROR(INDEX(' + T + '$A:$ZZ,MATCH("' + label + '",' + T + '$A:$A,0),MATCH($A' + r + ',' + T + '$' + nameRow + ':$' + nameRow + ',0)' + (k ? '+' + k : '') + '),0)';
   // On-site, drive and shift diff dollars: summed from the Days tab over the pay period.
   const from = iso(p.days[0]), to = iso(p.days[p.days.length - 1]);
-  const days = (c, r) => '=SUM(IFERROR(FILTER(Days!$' + c + '$2:$' + c + ',Days!$C$2:$C=$A' + r + ',Days!$A$2:$A>="' + from + '",Days!$A$2:$A<="' + to + '"),0))';
+  // From the Schedule tab: everyone scheduled, sent or not, for days of the period up to today.
+  const days = (c, r) => '=SUM(IFERROR(FILTER(Schedule!$' + c + '$2:$' + c + ',Schedule!$B$2:$B=$A' + r + ',Schedule!$A$2:$A>="' + from + '",Schedule!$A$2:$A<="' + to + '",Schedule!$A$2:$A<=TEXT(TODAY(),"yyyy-mm-dd")),0))';
   if (all.length) sh.getRange(SUM_ROW, 2, all.length, W - 1).setFormulas(all.map((_, i) => { const r = SUM_ROW + i; return [
     at(P, 'Total Points', 2, r), at(P, 'Total Pay', 2, r),
     at(V, 'Total Pay', 1, r), at(V, 'Total Pay', 1, r, 1), at(V, 'Total Pay', 1, r, 2), at(V, 'Total Pay', 1, r, 3), at(V, 'Total Pay', 1, r, 4), at(V, 'Total Pay', 1, r, 5),
     '=SUM(D' + r + ':I' + r + ')', at(H, 'Total Points', 2, r), at(H, 'Shifts Worked', 2, r), at(H, 'Total Pay', 2, r),
-    days('U', r), days('V', r), days('W', r), '=C' + r + '+J' + r + '+M' + r + '+N' + r + '+O' + r + '+P' + r]; }));
+    days('D', r), days('E', r), days('F', r), '=C' + r + '+J' + r + '+M' + r + '+N' + r + '+O' + r + '+P' + r]; }));
   const first = SUM_ROW, last = totRow - 1;
   sh.getRange(totRow, 1).setValue('Total');
   sh.getRange(totRow, 2, 1, W - 1).setFormulas([SUM_HEAD.slice(1).map((_, k) => all.length ? '=SUM(' + col(k + 2) + first + ':' + col(k + 2) + last + ')' : '')]);
@@ -309,7 +313,7 @@ function tidyTabs(ss) {
     if (m && MONTHS.indexOf(m[1]) >= 0) months[n.slice(k.length)] = Number(m[2]) * 12 + MONTHS.indexOf(m[1]); }));
   const order = [];
   Object.keys(months).sort((a, b) => months[b] - months[a]).forEach(m => KINDS.forEach(k => { if (all.indexOf(k + m) >= 0) order.push(k + m); }));
-  ['Pay Rates', 'Days', 'Exams', 'VRAD Days', 'VRAD Exams', 'Months', 'VRAD Months', 'Helpers'].forEach(n => { if (all.indexOf(n) >= 0) order.push(n); });
+  ['Pay Rates', 'Days', 'Exams', 'VRAD Days', 'VRAD Exams', 'Months', 'VRAD Months', 'Schedule', 'Helpers'].forEach(n => { if (all.indexOf(n) >= 0) order.push(n); });
   all.forEach(n => { if (order.indexOf(n) < 0) order.push(n); });
   order.forEach((n, i) => { const sh = ss.getSheetByName(n); ss.setActiveSheet(sh); ss.moveActiveSheet(i + 1); });
   Object.keys(months).forEach(m => { const c = TAB_COLORS[months[m] % TAB_COLORS.length]; KINDS.forEach(k => { const sh = ss.getSheetByName(k + m); if (sh) sh.setTabColor(c); }); });
@@ -475,6 +479,46 @@ function extrasFor(shift, day, who) {
   if (has(/^(WE|HOL) 4-1\b/)) diff = 600;
   return [onsite, drive, diff];
 }
+// ---------- schedule ----------
+// The group schedule the app uses (schedule.csv, published with it). On-site, drive and shift
+// diff are paid from it for everyone scheduled, whether or not they've sent anything: the
+// Schedule tab holds one row per radiologist per day, refreshed from the file at most every
+// few hours (and always by DIG Ledger → Build pay tabs).
+const SCHEDULE_URL = 'https://raw.githubusercontent.com/janiml/DIGledger/main/schedule.csv';
+const SCHEDULE_HEAD = ['Date', 'Radiologist', 'Assignments', 'On-site $', 'Drive $', 'Shift diff $'];
+// People on the export who don't use the ledger (as in the app's schedule.js).
+const HIDDEN_NAMES = ['b patel', 'bossier', 'coughlin', 'johnson', 'kardos', 'landauer', 'locum 1', 'vistelle', 'hardin', 'executive'];
+function loadSchedule(ss, force) {
+  const props = PropertiesService.getScriptProperties(), at = Number(props.getProperty('SCHEDULE_AT') || 0);
+  if (!force && ss.getSheetByName('Schedule') && Date.now() - at < 6 * 3600 * 1000) return;
+  let text;
+  try { const res = UrlFetchApp.fetch(SCHEDULE_URL, { muteHttpExceptions: true }); if (res.getResponseCode() !== 200) return; text = res.getContentText(); }
+  catch (e) { return; }
+  const rows = Utilities.parseCsv(text), clean = (x) => String(x || '').replace(/\s+/g, ' ').trim();
+  const hi = rows.findIndex(r => r.some(c => /^\d{4}-\d{2}-\d{2}$/.test(clean(c)))); if (hi < 0) return;
+  const cols = []; rows[hi].forEach((c, i) => { if (/^\d{4}-\d{2}-\d{2}$/.test(clean(c))) cols.push([i, clean(c)]); });
+  const by = {};
+  rows.slice(hi + 1).forEach(r => { const a = clean(r[0]); if (!a || /^[-\s]+$/.test(a)) return;
+    cols.forEach(([i, d]) => { const w = clean(r[i]); if (!w || /^-+$/.test(w) || HIDDEN_NAMES.indexOf(w.toLowerCase()) >= 0) return;
+      const k = d + '\t' + w; (by[k] = by[k] || []).push(a); }); });
+  const out = Object.keys(by).sort().map(k => { const [d, w] = k.split('\t'), list = by[k].join(', ');
+    return [d, w, list].concat(extrasFor(list, d, w)); });
+  const sh = tab(ss, 'Schedule', SCHEDULE_HEAD);
+  if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, SCHEDULE_HEAD.length).clearContent();
+  sh.getRange('A:A').setNumberFormat('@');
+  if (out.length) sh.getRange(2, 1, out.length, SCHEDULE_HEAD.length).setValues(out);
+  props.setProperty('SCHEDULE_AT', String(Date.now()));
+}
+// Radiologists with on-site, drive or shift diff pay in a pay period, up to today.
+function scheduledNames(ss, p) {
+  const sh = ss.getSheetByName('Schedule'); if (!sh || sh.getLastRow() < 2) return [];
+  const from = iso(p.days[0]), to = iso(p.days[p.days.length - 1]), now = iso(new Date()), names = [];
+  sh.getRange(2, 1, sh.getLastRow() - 1, SCHEDULE_HEAD.length).getValues().forEach(r => {
+    const d = String(r[0]); if (d < from || d > to || d > now) return;
+    if ((Number(r[3]) || 0) + (Number(r[4]) || 0) + (Number(r[5]) || 0) > 0 && names.indexOf(r[1]) < 0) names.push(String(r[1])); });
+  return names.sort();
+}
+
 function backfillExtras(ss) {
   const sh = ss.getSheetByName('Days'); if (!sh || sh.getLastRow() < 2) return;
   tab(ss, 'Days', DAYS_HEAD);
@@ -485,7 +529,7 @@ function backfillExtras(ss) {
 
 function buildPayTabs() {
   const ss = SpreadsheetApp.getActiveSpreadsheet(), seen = {};
-  combineExamTabs(ss); backfillExtras(ss);
+  combineExamTabs(ss); backfillExtras(ss); loadSchedule(ss, true);
   ['Days', 'VRAD Days'].forEach(t => {
     const sh = ss.getSheetByName(t); if (!sh || sh.getLastRow() < 2) return;
     sh.getRange(2, 1, sh.getLastRow() - 1, 3).getDisplayValues().forEach(r => {
@@ -494,6 +538,8 @@ function buildPayTabs() {
       if (helperPtsOn(ss, r[0]) && !(seen[r[0]])) seen[r[0]] = { day: r[0], who: { [r[2]]: 1 } };
     });
   });
+  // The current pay period, for the scheduled on-site, drive and shift diff, even before anyone sends.
+  const cur = period(iso(new Date())).name; if (!seen[cur]) seen[cur] = { day: iso(new Date()), who: {} };
   Object.keys(seen).forEach(k => payTabs(ss, seen[k].day, Object.keys(seen[k].who)));
 }
 function onOpen() {
