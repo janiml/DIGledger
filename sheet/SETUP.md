@@ -76,8 +76,12 @@ four tabs, newest period first, in one tab color per period:
   **Shift diff**, and **Total owed**. On-site ($200: DIC Mammo, LC Hosp, LC Mammo, NFR IR, NFR Mammo,
   NFR Hosp, VIP, INV), Drive ($75 to Lake City; Ruoss to NFR Mammo $200) and Shift diff (Mon–Fri 3-11
   $400, Mon–Fri 5-1 $600, Sat/Sun/holiday 4-1 $600) come from the app with each day sent, from that
-  day's schedule. They're paid once per shift day, on days that were sent. Days sent before this
-  was added get them from the shift saved on their Days row when you run **DIG Ledger → Build pay tabs**.
+  group schedule. They're paid to everyone on the schedule for each day of the period up to today,
+  whether or not they've sent anything, so Pay Summary lists everyone owed them. The script reads
+  the schedule published with the app into a **Schedule** tab (every few hours on a send, and every
+  time you run **DIG Ledger → Build pay tabs**). When the schedule changes (a swap), the app's
+  schedule file is updated and the next refresh picks it up. The first time the script reads the
+  schedule, Google asks you to allow it to "connect to an external service": allow it.
 - **Points <Month Year>**: points over target (already capped) per radiologist per day, daily
   points and money, monthly totals and pay.
 - **VRAD <Month Year>**: VRAD pay in dollars under DIG (office US/CT/MR), DIG XR (office
