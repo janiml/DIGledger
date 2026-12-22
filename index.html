@@ -680,8 +680,8 @@ $('helperBtn').onclick = () => {
   const pay = dayMoney(d);
   sheet.innerHTML = '<h3>Helper 6-9 · ' + prettyDay(d) + '</h3><div class="sub" id="hpWho" style="color:var(--teal);font-weight:600"></div><div class="sub" id="hpTxt"></div><div class="sheet-actions"><button class="btn btn-quiet" id="hpCancel">Close</button><button class="btn btn-primary" id="hpGo"></button></div>';
   sheet.querySelector('#hpTxt').textContent = on
-    ? 'You\'re the helper this day. Every point signed 6–9 PM pays ' + money(S.HELPER_RATE) + ', separate from the rest of the day' + (pay && pay.helper ? ': ' + pay.helper + ' pts so far = ' + money(pay.helper * S.HELPER_RATE) + '.' : '.') + ' The sign-up fee is paid separately.'
-    : 'Signed up as the helper this day? Every point signed 6–9 PM will pay ' + money(S.HELPER_RATE) + ', separate from the rest of the day (not toward your target, the off-day rate or SOS). The sign-up fee is paid separately.';
+    ? 'You\'re the helper this day. Every point signed 6–9 PM pays ' + money(S.HELPER_RATE) + ', separate from the rest of the day' + (pay && pay.helper ? ': ' + pay.helper + ' pts so far = ' + money(pay.helper * S.HELPER_RATE) + '.' : '.') + ' The shift\'s base pay goes to whoever is signed up for this evening on SignUpGenius.'
+    : 'Signed up as the helper this day? Every point signed 6–9 PM will pay ' + money(S.HELPER_RATE) + ', separate from the rest of the day (not toward your target, the off-day rate or SOS). The shift\'s base pay goes to whoever is signed up for this evening on SignUpGenius.';
   const wt = helperWhoText(d), hw = sheet.querySelector('#hpWho');
   hw.textContent = wt ? (helperList()[d] ? 'Signed up on SignUpGenius: ' + helperList()[d] : 'Nobody signed up on SignUpGenius for this day.') : '';
   hw.hidden = !wt;

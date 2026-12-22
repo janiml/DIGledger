@@ -9,8 +9,9 @@
  *   Days    one row per radiologist per day (totals and pay)
  *   Months  totals per radiologist per month (a formula over Days)
  *   Exams   everyone's exams, one row per exam, with a Radiologist column
- * It also reads a "Helpers" tab, if there is one: paste the SignUpGenius helper-shift export
- * there (or type a date and a name on each row) and the app shows who the day's helper is.
+ * It also keeps a "Helpers" tab: with the SignUpGenius sign-up's link in B1, it reads who signed up
+ * for each helper evening (the helper shift's base pay goes only to them) and the app shows who the
+ * day's helper is.
  * Only the date and the name go to the app, never the email addresses.
  * VRAD work (off-shift: ER/INPT, Free Rad, Office PF, Office US/CT/MR, Mammo, Back Up) goes to
  * its own tabs, apart from shift work:
@@ -88,6 +89,61 @@ function helpers(ss) {
     out[d] = out[d] && name && out[d] !== name ? out[d] + ' & ' + name : name || out[d] || '';
   });
   return out;
+}
+
+// The helper sign-up on SignUpGenius: paste its link (https://www.signupgenius.com/go/...) into
+// cell B1 of the Helpers tab. The script reads who signed up for each evening into that tab
+// (date and last name only; never emails), at most every few hours on a send and every time
+// DIG Ledger → Build pay tabs runs. Dates the sign-up no longer shows are kept as they were.
+// The helper shift's base pay goes only to the person signed up for that date.
+const HELPERS_HEAD = ['Date', 'Helper (from SignUpGenius)'];
+function loadHelpers(ss, force) {
+  let sh = ss.getSheetByName('Helpers');
+  if (!sh) { sh = ss.insertSheet('Helpers'); sh.getRange(1, 1).setValue('SignUpGenius link'); }
+  const url = String(sh.getRange(1, 2).getDisplayValues()[0][0] || '').trim();
+  const m = /signupgenius\.com\/go\/([A-Za-z0-9_-]+)/.exec(url); if (!m) return;
+  const props = PropertiesService.getScriptProperties(), at = Number(props.getProperty('HELPERS_AT') || 0);
+  if (!force && Date.now() - at < 6 * 3600 * 1000) return;
+  let data;
+  try {
+    const res = UrlFetchApp.fetch('https://www.signupgenius.com/SUGboxAPI.cfm?go=s.getSignupInfo', { method: 'post', contentType: 'application/json',
+      payload: JSON.stringify({ forSignUpView: true, urlid: m[1] }), muteHttpExceptions: true });
+    if (res.getResponseCode() !== 200) return;
+    data = (JSON.parse(res.getContentText()) || {}).DATA;
+  } catch (e) { return; }
+  if (!data || !data.slots) return;
+  const MON = { january: 1, february: 2, march: 3, april: 4, may: 5, june: 6, july: 7, august: 8, september: 9, october: 10, november: 11, december: 12 };
+  const isoOf = (t) => { const x = /^([A-Za-z]+),? (\d{1,2}) (\d{4})/.exec(String(t || '')); return x && MON[x[1].toLowerCase()] ? x[3] + '-' + String(MON[x[1].toLowerCase()]).padStart(2, '0') + '-' + x[2].padStart(2, '0') : null; };
+  const slotDay = {}, fresh = {};
+  Object.keys(data.slots).forEach(k => { const sl = data.slots[k], d = isoOf(sl.starttime); if (!d) return;
+    fresh[d] = fresh[d] || []; (sl.items || []).forEach(it => { slotDay[it.slotitemid] = d; }); });
+  const parts = data.participants || {};
+  Object.keys(parts).forEach(k => [].concat(parts[k]).forEach(x => {
+    const d = x && slotDay[x.slotitemid]; if (!d) return;
+    let n = String(x.lastname || x.nonmembername || '').replace(/[^A-Za-z .'-]/g, '').trim(); if (!n) return;
+    n = n.charAt(0).toUpperCase() + n.slice(1);
+    if (fresh[d].indexOf(n) < 0) fresh[d].push(n); }));
+  // Keep earlier dates already on the tab; the sign-up's own dates replace theirs (a swap, a late sign-up).
+  const keep = {};
+  if (sh.getLastRow() > 2) sh.getRange(3, 1, sh.getLastRow() - 2, 2).getDisplayValues().forEach(r => {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(r[0]) && !(r[0] in fresh) && r[1]) (keep[r[0]] = keep[r[0]] || []).push(r[1]); });
+  const rows = [];
+  Object.keys(keep).concat(Object.keys(fresh)).sort().forEach(d => (fresh[d] || keep[d]).forEach(n => rows.push([d, n])));
+  sh.getRange(1, 1).setValue('SignUpGenius link').setFontWeight('bold');
+  sh.getRange(2, 1, 1, 2).setValues([HELPERS_HEAD]).setFontWeight('bold');
+  if (sh.getLastRow() > 2) sh.getRange(3, 1, sh.getLastRow() - 2, Math.max(sh.getLastColumn(), 2)).clearContent();
+  sh.getRange('A:A').setNumberFormat('@');
+  if (rows.length) sh.getRange(3, 1, rows.length, 2).setValues(rows);
+  sh.setFrozenRows(2);
+  props.setProperty('HELPERS_AT', String(Date.now()));
+}
+// Signed-up helpers in a pay period, up to today.
+function helperNames(ss, p) {
+  const sh = ss.getSheetByName('Helpers'); if (!sh || sh.getLastRow() < 3) return [];
+  const from = iso(p.days[0]), to = iso(p.days[p.days.length - 1]), now = iso(new Date()), out = [];
+  sh.getRange(3, 1, sh.getLastRow() - 2, 2).getDisplayValues().forEach(r => {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(r[0]) && r[0] >= from && r[0] <= to && r[0] <= now && r[1] && out.indexOf(r[1]) < 0) out.push(r[1]); });
+  return out.sort();
 }
 
 function reply(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
@@ -243,9 +299,10 @@ function payTabs(ss, day, who) {
   if (sum && /LOCKED/.test(sum.getRange(1, 1).getDisplayValues()[0][0])) return;
   const fresh = !sum;
   summaryTab(ss, p);
-  helperTab(ss, p, who, day); vradTab(ss, p, who); pointsTab(ss, p, who);
-  loadSchedule(ss, false);
-  summaryNames(ss, p, who.concat(scheduledNames(ss, p)));
+  loadSchedule(ss, false); loadHelpers(ss, false);
+  const signed = helperNames(ss, p);
+  helperTab(ss, p, who.concat(signed), day); vradTab(ss, p, who); pointsTab(ss, p, who);
+  summaryNames(ss, p, who.concat(scheduledNames(ss, p), signed));
   if (fresh) tidyTabs(ss);
 }
 
@@ -454,14 +511,18 @@ function helperTab(ss, p, who, day) {
   let { names } = namesIn(sh, 2, '', 1);
   const add = who.filter((w, i) => names.indexOf(w) < 0 && who.indexOf(w) === i);
   if (add.length) { sh.getRange(2, names.length + 2, 1, add.length).setValues([add]).setFontWeight('bold'); names = names.concat(add); changed = true; }
-  // Formulas are rewritten only when a row or a name is added, so notes typed in stay.
-  if (!changed || !names.length) return;
+  if (!names.length) return;
   const last = rows[rows.length - 1].r, t0 = rowOf(sh, 'Total Points');
+  // Shifts worked (and the base pay) count only evenings this person is signed up for on
+  // SignUpGenius (the Helpers tab), up to today. Points between 6 and 9 pm pay whoever read them.
+  const from = iso(p.days[0]), to = iso(p.days[p.days.length - 1]);
+  const shifts = (L) => '=SUMPRODUCT((Helpers!$B$3:$B=' + L + '$2)*(Helpers!$A$3:$A>="' + from + '")*(Helpers!$A$3:$A<="' + to + '")*(Helpers!$A$3:$A<=TEXT(TODAY(),"yyyy-mm-dd")))';
   names.forEach((w, i) => {
     const c = 2 + i, L = col(c);
-    sh.getRange(3, c, last - 2, 1).setFormulas(rows.map(x => ['=' + daysSum('R', x.r, L + '$2')]));
+    // The day cells are rewritten only when a row or a name is added, so notes typed in stay.
+    if (changed) sh.getRange(3, c, last - 2, 1).setFormulas(rows.map(x => ['=' + daysSum('R', x.r, L + '$2')]));
     sh.getRange(t0, c, 6, 1).setFormulas([['=SUM(' + L + '3:' + L + last + ')'], ['=' + L + t0 + '*' + rateRef(p, 1)], [''],
-      ['=COUNTIF(' + L + '3:' + L + last + ',">0")'], ['=' + L + (t0 + 3) + '*' + rateRef(p, 2)], ['=' + L + (t0 + 1) + '+' + L + (t0 + 4)]]);
+      [shifts(L)], ['=' + L + (t0 + 3) + '*' + rateRef(p, 2)], ['=' + L + (t0 + 1) + '+' + L + (t0 + 4)]]);
   });
   sh.getRange(3, 2, last - 2, names.length).setNumberFormat(HIDE_ZERO);
   [1, 4, 5].forEach(k => sh.getRange(t0 + k, 2, 1, names.length).setNumberFormat(MONEY));
@@ -542,7 +603,7 @@ function backfillExtras(ss) {
 
 function buildPayTabs() {
   const ss = SpreadsheetApp.getActiveSpreadsheet(), seen = {};
-  combineExamTabs(ss); backfillExtras(ss); loadSchedule(ss, true);
+  combineExamTabs(ss); backfillExtras(ss); loadSchedule(ss, true); loadHelpers(ss, true);
   ['Days', 'VRAD Days'].forEach(t => {
     const sh = ss.getSheetByName(t); if (!sh || sh.getLastRow() < 2) return;
     sh.getRange(2, 1, sh.getLastRow() - 1, 3).getDisplayValues().forEach(r => {
