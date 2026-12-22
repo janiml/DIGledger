@@ -66,7 +66,11 @@ On a phone, after VRAD work, tap **VRAD → Send VRAD work → Send to the VRAD 
 For each pay period (the 21st to the 20th, named for the month it ends in), the script makes
 four tabs, newest period first, in one tab color per period:
 - **Pay Summary <Month Year>**: that period's rates at the top, then one row per radiologist:
-  shift points and pay, VRAD pay by column, helper points, shifts and pay, and **Total owed**.
+  shift points and pay, VRAD pay by column, helper points, shifts and pay, **On-site**, **Drive**,
+  **Shift diff**, and **Total owed**. On-site ($200: DIC Mammo, LC Hosp, LC Mammo, NFR IR, NFR Mammo,
+  NFR Hosp, VIP, INV), Drive ($75 to Lake City; Ruoss to NFR Mammo $200) and Shift diff (Mon–Fri 3-11
+  $400, Mon–Fri 5-1 $600, Sat/Sun/holiday 4-1 $600) come from the app with each day sent, from that
+  day's schedule. They're paid once per shift day, on days that were sent.
 - **Points <Month Year>**: points over target (already capped) per radiologist per day, daily
   points and money, monthly totals and pay.
 - **VRAD <Month Year>**: VRAD pay in dollars under DIG (office US/CT/MR), DIG XR (office

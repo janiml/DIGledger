@@ -23,6 +23,7 @@
  *                              (office X-rays), IP/ER, Backup, MG, Free
  *   Helper Shift <Month Year>  helper points per weekend day, point pay, shifts and base pay
  *   Pay Summary <Month Year>   that period's rates, and one row per radiologist with all pay owed
+ *                              (shift, VRAD, helper, on-site, drive and shift diff)
  *   Pay Rates                  rates for new pay periods (each period keeps its own copy)
  * They're formulas over Days and VRAD Days, made when a day is first sent, so they stay current
  * when a day is sent again. Notes typed into them are kept. DIG Ledger → Build pay tabs makes
@@ -32,7 +33,7 @@
  */
 
 const DAYS_HEAD = ['Date', 'Month', 'Radiologist', 'Shift', 'Target', 'Exams', 'Points', 'Over target',
-  'Paid pts over target', 'Off-day pts', 'SOS pts at $10', 'SOS times', 'Over cap (not paid)', 'Bonus $', 'Late reads', 'Hardware', 'Sent', 'Helper pts at $7', 'Office X-rays at $7', 'Office US pts at $5'];
+  'Paid pts over target', 'Off-day pts', 'SOS pts at $10', 'SOS times', 'Over cap (not paid)', 'Bonus $', 'Late reads', 'Hardware', 'Sent', 'Helper pts at $7', 'Office X-rays at $7', 'Office US pts at $5', 'On-site $', 'Drive $', 'Shift diff $'];
 const EXAM_HEAD = ['Date', 'Time signed', 'Category', 'Points', 'Late', 'SOS', 'How added', 'Sent', 'Helper', 'Office'];
 
 function doPost(e) {
@@ -108,7 +109,7 @@ function save(ss, who, day, d) {
   days.getRange('A:B').setNumberFormat('@');
   dropDay(days, day, 3, who);
   days.appendRow([day, day.slice(0, 7), who, s.shift || '', s.target == null ? 'off' : s.target, s.exams || 0, s.points || 0,
-    s.target == null ? '' : s.over || 0, s.paidPts || 0, s.offPts || 0, s.sosPts || 0, s.sosTimes || '', s.past || 0, s.dollars || 0, s.late || 0, s.hardware || 0, now, s.helperPts || 0, s.officeXrays || 0, s.officeUsPts || 0]);
+    s.target == null ? '' : s.over || 0, s.paidPts || 0, s.offPts || 0, s.sosPts || 0, s.sosTimes || '', s.past || 0, s.dollars || 0, s.late || 0, s.hardware || 0, now, s.helperPts || 0, s.officeXrays || 0, s.officeUsPts || 0, s.onsite || 0, s.drive || 0, s.shiftDiff || 0]);
   const last = days.getLastRow();
   if (last > 2) days.getRange(2, 1, last - 1, DAYS_HEAD.length).sort([{ column: 1, ascending: false }, { column: 3, ascending: true }]);
 
@@ -119,7 +120,7 @@ function save(ss, who, day, d) {
   if (rows.length) ex.getRange(ex.getLastRow() + 1, 1, rows.length, EXAM_HEAD.length).setValues(rows);
 
   const m = ss.getSheetByName('Months') || ss.insertSheet('Months');
-  m.getRange('A1').setFormula('=QUERY(Days!A:T,"select B, C, count(A), sum(F), sum(G), sum(I), sum(J), sum(K), sum(R), sum(S), sum(T), sum(M), sum(N), sum(O) where B is not null group by B, C order by B desc, C label count(A) \'Days\', sum(F) \'Exams\', sum(G) \'Points\', sum(I) \'Paid pts over target\', sum(J) \'Off-day pts\', sum(K) \'SOS pts\', sum(R) \'Helper pts\', sum(S) \'Office X-rays\', sum(T) \'Office US pts\', sum(M) \'Over cap\', sum(N) \'Bonus $\', sum(O) \'Late reads\'",1)');
+  m.getRange('A1').setFormula('=QUERY(Days!A:W,"select B, C, count(A), sum(F), sum(G), sum(I), sum(J), sum(K), sum(R), sum(S), sum(T), sum(M), sum(N), sum(O), sum(U), sum(V), sum(W) where B is not null group by B, C order by B desc, C label count(A) \'Days\', sum(F) \'Exams\', sum(G) \'Points\', sum(I) \'Paid pts over target\', sum(J) \'Off-day pts\', sum(K) \'SOS pts\', sum(R) \'Helper pts\', sum(S) \'Office X-rays\', sum(T) \'Office US pts\', sum(M) \'Over cap\', sum(N) \'Bonus $\', sum(O) \'Late reads\', sum(U) \'On-site $\', sum(V) \'Drive $\', sum(W) \'Shift diff $\'",1)');
   m.setFrozenRows(1);
 
 }
@@ -212,7 +213,7 @@ function payTabs(ss, day, who) {
 }
 
 // Pay Summary <Month>: this period's rates, then one row per radiologist with everything owed.
-const SUM_HEAD = ['Radiologist', 'Shift points', 'Shift pay', 'DIG', 'DIG XR', 'IP/ER', 'Backup', 'MG', 'Free', 'VRAD pay', 'Helper points', 'Helper shifts', 'Helper pay', 'Total owed'];
+const SUM_HEAD = ['Radiologist', 'Shift points', 'Shift pay', 'DIG', 'DIG XR', 'IP/ER', 'Backup', 'MG', 'Free', 'VRAD pay', 'Helper points', 'Helper shifts', 'Helper pay', 'On-site', 'Drive', 'Shift diff', 'Total owed'];
 const SUM_ROW = 8; // first radiologist row
 function summaryTab(ss, p) {
   const title = 'Pay Summary ' + p.name; let sh = ss.getSheetByName(title);
@@ -231,26 +232,37 @@ function summaryTab(ss, p) {
 function summaryNames(ss, p, who) {
   const sh = ss.getSheetByName('Pay Summary ' + p.name);
   const n = sh.getLastRow(), have = sh.getRange(SUM_ROW, 1, Math.max(n - SUM_ROW + 1, 1), 1).getDisplayValues().map(x => x[0]);
-  const add = who.filter((w, i) => have.indexOf(w) < 0 && who.indexOf(w) === i); if (!add.length) return;
-  const totRow = SUM_ROW + have.indexOf('Total');
-  sh.insertRowsBefore(totRow, add.length);
-  // New rows can pick up the bold of the Total row next to them: names stay plain.
-  sh.getRange(totRow, 1, add.length, SUM_HEAD.length).setFontWeight('normal');
+  let totRow = SUM_ROW + have.indexOf('Total');
+  const names = have.slice(0, totRow - SUM_ROW).filter(Boolean);
+  const add = who.filter((w, i) => names.indexOf(w) < 0 && who.indexOf(w) === i);
+  if (add.length) {
+    sh.insertRowsBefore(totRow, add.length);
+    sh.getRange(totRow, 1, add.length, 1).setValues(add.map(w => [w]));
+    totRow += add.length;
+  }
+  // Every row's formulas are written each time, so a tab made by an older script gets the
+  // newer columns (On-site, Drive, Shift diff) too.
+  const all = names.concat(add), W = SUM_HEAD.length;
+  sh.getRange(SUM_ROW - 1, 1, 1, W).setValues([SUM_HEAD]).setFontWeight('bold');
   const P = "'Points " + p.name + "'!", V = "'VRAD " + p.name + "'!", H = "'Helper Shift " + p.name + "'!";
   const at = (T, label, nameRow, r, k) => '=IFERROR(INDEX(' + T + '$A:$ZZ,MATCH("' + label + '",' + T + '$A:$A,0),MATCH($A' + r + ',' + T + '$' + nameRow + ':$' + nameRow + ',0)' + (k ? '+' + k : '') + '),0)';
-  add.forEach((w, i) => {
-    const r = totRow + i;
-    sh.getRange(r, 1).setValue(w);
-    sh.getRange(r, 2, 1, 13).setFormulas([[at(P, 'Total Points', 2, r), at(P, 'Total Pay', 2, r),
-      at(V, 'Total Pay', 1, r), at(V, 'Total Pay', 1, r, 1), at(V, 'Total Pay', 1, r, 2), at(V, 'Total Pay', 1, r, 3), at(V, 'Total Pay', 1, r, 4), at(V, 'Total Pay', 1, r, 5),
-      '=SUM(D' + r + ':I' + r + ')', at(H, 'Total Points', 2, r), at(H, 'Shifts Worked', 2, r), at(H, 'Total Pay', 2, r), '=C' + r + '+J' + r + '+M' + r]]);
-  });
-  const t = totRow + add.length, first = SUM_ROW, last = t - 1;
-  sh.getRange(t, 2, 1, 13).setFormulas([SUM_HEAD.slice(1).map((_, k) => '=SUM(' + col(k + 2) + first + ':' + col(k + 2) + last + ')')]);
-  sh.getRange(first, 2, t - first + 1, 13).setNumberFormat(MONEY);
-  [2, 11, 12].forEach(c => sh.getRange(first, c, t - first + 1, 1).setNumberFormat('0'));
-  sh.getRange(t, 1, 1, 14).setFontWeight('bold');
-  sh.getRange(first, 14, t - first + 1, 1).setFontWeight('bold');
+  // On-site, drive and shift diff dollars: summed from the Days tab over the pay period.
+  const from = iso(p.days[0]), to = iso(p.days[p.days.length - 1]);
+  const days = (c, r) => '=SUM(IFERROR(FILTER(Days!$' + c + '$2:$' + c + ',Days!$C$2:$C=$A' + r + ',Days!$A$2:$A>="' + from + '",Days!$A$2:$A<="' + to + '"),0))';
+  if (all.length) sh.getRange(SUM_ROW, 2, all.length, W - 1).setFormulas(all.map((_, i) => { const r = SUM_ROW + i; return [
+    at(P, 'Total Points', 2, r), at(P, 'Total Pay', 2, r),
+    at(V, 'Total Pay', 1, r), at(V, 'Total Pay', 1, r, 1), at(V, 'Total Pay', 1, r, 2), at(V, 'Total Pay', 1, r, 3), at(V, 'Total Pay', 1, r, 4), at(V, 'Total Pay', 1, r, 5),
+    '=SUM(D' + r + ':I' + r + ')', at(H, 'Total Points', 2, r), at(H, 'Shifts Worked', 2, r), at(H, 'Total Pay', 2, r),
+    days('U', r), days('V', r), days('W', r), '=C' + r + '+J' + r + '+M' + r + '+N' + r + '+O' + r + '+P' + r]; }));
+  const first = SUM_ROW, last = totRow - 1;
+  sh.getRange(totRow, 1).setValue('Total');
+  sh.getRange(totRow, 2, 1, W - 1).setFormulas([SUM_HEAD.slice(1).map((_, k) => all.length ? '=SUM(' + col(k + 2) + first + ':' + col(k + 2) + last + ')' : '')]);
+  sh.getRange(first, 2, totRow - first + 1, W - 1).setNumberFormat(MONEY);
+  [2, 11, 12].forEach(c => sh.getRange(first, c, totRow - first + 1, 1).setNumberFormat('0'));
+  // Names stay plain (inserted rows can pick up the Total row's bold); totals and Total owed are bold.
+  sh.getRange(first, 1, totRow - first, W).setFontWeight('normal');
+  sh.getRange(totRow, 1, 1, W).setFontWeight('bold');
+  sh.getRange(first, W, totRow - first + 1, 1).setFontWeight('bold');
 }
 
 // Newest pay period first (Summary, Points, VRAD, Helper Shift), one tab color per period; then

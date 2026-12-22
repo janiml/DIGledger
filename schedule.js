@@ -20,6 +20,37 @@
   // that window pay the usual off-day rate.
   const OFFICE_XRAY = 7, OFFICE_US_RATE = 5;
 
+  // Flat pay for where and when the shift is, paid once per shift day on top of the points:
+  // On-site: $200 for a shift worked in person (DIC Mammo, LC Hosp, LC Mammo, NFR IR, NFR Mammo,
+  //   NFR Hosp, VIP, INV 7:30-4:30).
+  // Drive: $75 to Lake City (LC Hosp, LC Mammo); Ruoss drives from Orlando to NFR Mammo: $200.
+  // Shift diff: late shifts. Mon-Fri 3-11 $400, Mon-Fri 5-1 $600, Sat/Sun/holiday 4-1 $600.
+  const ONSITE_PAY = 200;
+  const ONSITE = /^(DIC MAMMO|LC HOSP|LC MAMMO|NFR ?- ?IR\b(?!.*\(OFF\))|NFR MAMMO|NFR HOSP|VIP|INV\b)/;
+  const DRIVES = [
+    { re: /^LC (HOSP|MAMMO)\b/, pay: 75, label: 'Lake City drive' },
+    { re: /^NFR MAMMO\b/, who: 'Ruoss', pay: 200, label: 'Orlando drive' },
+  ];
+  const DIFFS = [
+    { re: /^SHIFT 3-11\b/, weekday: true, pay: 400 },
+    { re: /^SHIFT 5-1\b/, weekday: true, pay: 600 },
+    { re: /^(WE|HOL) 4-1\b/, pay: 600 },
+  ];
+  // The day's flat pay from its schedule: { onsite, drive, diff, total, items: [{ label, dollars }] }.
+  function shiftExtras(assignments, day, who) {
+    const list = (assignments || []).map(a => clean(a).toUpperCase());
+    const [y, m, d] = String(day).split('-').map(Number), dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    const weekday = dow >= 1 && dow <= 5;
+    const out = { onsite: 0, drive: 0, diff: 0, total: 0, items: [] };
+    if (list.some(a => ONSITE.test(a))) { out.onsite = ONSITE_PAY; out.items.push({ label: 'On-site', dollars: ONSITE_PAY }); }
+    for (const x of DRIVES) if ((!x.who || clean(who).toLowerCase() === x.who.toLowerCase()) && list.some(a => x.re.test(a)) && x.pay > out.drive) {
+      out.drive = x.pay; out.items = out.items.filter(i => !/drive/.test(i.label)); out.items.push({ label: x.label, dollars: x.pay }); }
+    for (const x of DIFFS) if ((!x.weekday || weekday) && list.some(a => x.re.test(a)) && x.pay > out.diff) {
+      out.diff = x.pay; out.items = out.items.filter(i => i.label !== 'Shift diff'); out.items.push({ label: 'Shift diff', dollars: x.pay }); }
+    out.total = out.onsite + out.drive + out.diff;
+    return out;
+  }
+
   // Minimal CSV reader that handles quoted fields.
   function parseCsv(text) {
     const rows = []; let row = [], cell = '', q = false;
@@ -221,7 +252,7 @@
     return minutes != null && minutes >= SOS_EVENING;
   }
 
-  const api = { OFFICE_XRAY, OFFICE_US_RATE, dayPay, sosHours, SOS_UNLOCK, helperHours, isWeekend, HELPER_RATE, capFor, CAP_WEEKDAY, CAP_WEEKEND, OFF_RATE, HIDDEN_NAMES, isListed, shiftHours, readingShift, creditDay, addDays, parseCsv, parseSchedule, defaultTarget, dayTarget, bonus, BONUS_PER_POINT };
+  const api = { shiftExtras, ONSITE_PAY, OFFICE_XRAY, OFFICE_US_RATE, dayPay, sosHours, SOS_UNLOCK, helperHours, isWeekend, HELPER_RATE, capFor, CAP_WEEKDAY, CAP_WEEKEND, OFF_RATE, HIDDEN_NAMES, isListed, shiftHours, readingShift, creditDay, addDays, parseCsv, parseSchedule, defaultTarget, dayTarget, bonus, BONUS_PER_POINT };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DIGSchedule = api;
 })(typeof window !== 'undefined' ? window : globalThis);
