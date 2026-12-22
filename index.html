@@ -49,6 +49,12 @@ button{cursor:pointer}
 .daynav button{background:#22303c;border:none;color:var(--on-ink);width:40px;height:40px;border-radius:10px;font-size:18px;flex:none}
 .daynav label{flex:1;position:relative;display:block}
 .daynav .daylabel{font-size:20px;font-weight:600;text-align:center;display:block;padding:6px 0}
+.daynav .daylabel small{display:block;font-size:12px;font-weight:500;color:var(--muted);margin-top:1px}
+.remind{display:flex;align-items:center;gap:10px;margin:2px 0 8px;background:#f7ebdb;color:#4a3412;border:1px solid #e1a157}
+.remind .rm-t{flex:1}
+.remind button{border:0;border-radius:8px;padding:6px 10px;font:inherit;font-weight:600;cursor:pointer}
+.remind .rm-go{background:#0b6c72;color:#fff;white-space:nowrap}
+.remind .rm-x{background:transparent;color:#7a5a2a;text-decoration:underline;padding:6px 2px}
 .daynav input[type=date]{position:absolute;inset:0;opacity:0;width:100%}
 .total{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin-top:14px}
 .total .num{font-family:var(--mono);font-size:56px;font-weight:600;line-height:1}
@@ -171,6 +177,7 @@ h2{font-family:var(--mono);font-size:11.5px;letter-spacing:.12em;text-transform:
       <label><span class="daylabel" id="dayLabel">Today</span><input type="date" id="dayInput" aria-label="Pick a day"></label>
       <button id="nextDay" aria-label="Next day">›</button>
     </div>
+    <div class="callout remind" id="remind" hidden></div>
     <div class="total">
       <div class="num mono" id="dayTotal">0<small>pts</small></div>
       <div class="side" id="daySide">0 exams<br>Week <b>0</b> · Month <b>0</b></div>
@@ -432,10 +439,47 @@ function renderVradSum(){
     l.textContent = x.o.label + ': ' + vradWhat(x); v.textContent = money(x.dollars); r.append(l, v); box.append(r); });
 }
 
+// ---------- turn-in reminder ----------
+// A shift on your schedule from 2 or more days ago (within the last 3 weeks, and no earlier than
+// your first logged day) that isn't on Lisa's sheet: nothing logged, or logged but not sent.
+// Emailed days count as turned in. "Didn't work it" hides a day (a swap, a sick day).
+function unsentShifts(){
+  if(!state.schedule || !state.schedule.name) return [];
+  const logged = Object.keys(state.days || {}).filter(k => dayRows(k).length).sort();
+  if(!logged.length) return [];
+  const out = [], t = parseIso(today());
+  for(let i = 21; i >= 2; i--){
+    const x = new Date(t); x.setDate(t.getDate() - i); const d = iso(x);
+    if(d < logged[0] || (state.remindSkip || {})[d] || !targetOn(d)) continue;
+    const st = sendState(d);
+    if(!st || st.k === 'none' || st.k === 'changed') out.push({ d, st });
+  }
+  return out;
+}
+function renderRemind(){
+  const box = $('remind'), list = unsentShifts().filter(x => x.d !== current);
+  box.textContent = ''; box.hidden = !list.length; if(!list.length) return;
+  const first = list[0], shortDay = (d) => parseIso(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const shift = (d) => { const a = targetOn(d); return a ? ' (' + titleCase(String(a.assignment).replace(/^SHIFT\s+/i, '')) + ')' : ''; };
+  const t = document.createElement('div'); t.className = 'rm-t';
+  t.textContent = list.length === 1
+    ? 'Your ' + shortDay(first.d) + shift(first.d) + ' shift ' + (first.st && first.st.k === 'changed' ? 'changed after you sent it. Send it again.' : 'isn\'t turned in yet.')
+    : list.length + ' shifts not turned in: ' + list.map(x => shortDay(x.d)).join(', ') + '.';
+  const go = document.createElement('button'); go.className = 'rm-go'; go.textContent = 'Go to ' + shortDay(first.d);
+  go.onclick = () => { current = first.d; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  const x = document.createElement('button'); x.className = 'rm-x'; x.textContent = 'Didn\'t work it';
+  x.title = 'Stop reminding about ' + shortDay(first.d);
+  x.onclick = () => { state.remindSkip = state.remindSkip || {}; state.remindSkip[first.d] = true; save(); renderRemind(); toast('No more reminders for ' + shortDay(first.d)); };
+  box.append(t, go, x);
+}
+
 // ---------- render ----------
 function render(){
   if(current > today()) current = today();   // no future days
-  $('dayLabel').textContent = prettyDay(current);
+  // "Today" and "Yesterday" get the date underneath ("Dec 22"); other days already show it.
+  { const lab = $('dayLabel'), p = prettyDay(current); lab.textContent = p;
+    if(p === 'Today' || p === 'Yesterday'){ const sm = document.createElement('small'); sm.textContent = parseIso(current).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); lab.append(sm); } }
+  renderRemind();
   $('dayInput').value = current; $('dayInput').max = today(); $('nextDay').disabled = current >= today();
   const rows = dayRows(current);
   // While a VRAD option is on, the big number is that session alone, starting from 0.
