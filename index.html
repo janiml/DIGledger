@@ -404,6 +404,9 @@ const helperWhoText = (d) => {
   const n = helperList()[d];
   return n ? 'Helper 6-9 PM: ' + n : 'No helper signed up for 6-9 PM';
 };
+// On-site, drive and shift diff pay for the day, from your schedule ({ total: 0 } without one).
+const dayExtras = (d) => { const sc = state.schedule; if(!sc || !sc.name || typeof S.shiftExtras !== 'function') return { onsite: 0, drive: 0, diff: 0, total: 0, items: [] };
+  return S.shiftExtras(shiftsOn(d), d, sc.name); };
 const dayMoney = (d) => {
   const sc = state.schedule; if(!sc || !sc.name || !(sc.span && sc.span[d])) return null;
   const tg = targetOn(d);
@@ -446,17 +449,18 @@ function render(){
     if(t){ el.textContent = t.text; el.className = 'send-state' + (t.warn ? ' warn' : /^✓/.test(t.text) ? ' ok' : ''); } }
   const d = parseIso(current);
   const wkStart = new Date(d); wkStart.setDate(d.getDate() - ((d.getDay()+6)%7));
-  let wk = 0, mo = 0, moBonus = 0, moVrad = 0;
+  let wk = 0, mo = 0, moBonus = 0, moVrad = 0, moExtra = 0;
   for(const k in state.days){
     const kd = parseIso(k);
     if(kd >= wkStart && kd <= new Date(wkStart.getFullYear(),wkStart.getMonth(),wkStart.getDate()+6)) wk += dayTotal(k);
     if(kd.getFullYear()===d.getFullYear() && kd.getMonth()===d.getMonth()){
       mo += dayTotal(k);
       const pay = dayMoney(k); if(pay) moBonus += pay.dollars;
+      if(dayRows(k).length) moExtra += dayExtras(k).total;
       vradPay(k).forEach(b => moVrad += b.dollars);
     }
   }
-  $('daySide').innerHTML = (vSess ? 'Shift <b>' + dayTotal(current) + '</b> pts · ' : '') + rows.length + (rows.length===1?' exam':' exams') + '<br>Week <b>'+wk+'</b> · Month <b>'+mo+'</b>' + (state.schedule ? '<br>Month bonus <b>'+money(moBonus)+'</b>' : '') + (moVrad ? '<br>Month VRAD <b>'+money(moVrad)+'</b>' : '');
+  $('daySide').innerHTML = (vSess ? 'Shift <b>' + dayTotal(current) + '</b> pts · ' : '') + rows.length + (rows.length===1?' exam':' exams') + '<br>Week <b>'+wk+'</b> · Month <b>'+mo+'</b>' + (state.schedule ? '<br>Month bonus <b>'+money(moBonus)+'</b>' : '') + (moExtra ? '<br>Month shift pay <b>'+money(moExtra)+'</b>' : '') + (moVrad ? '<br>Month VRAD <b>'+money(moVrad)+'</b>' : '');
   renderGoal(); renderVradSum();
 
   const box = $('items'); box.textContent = '';
@@ -615,6 +619,10 @@ function renderGoal(){
   }
   else { s1.textContent = (tg.target - tpts) + ' to go'; s2.textContent = sosActive() ? 'SOS: ' + (tg.target + S.SOS_UNLOCK - tpts) + ' more to unlock ' + money(S.OFF_RATE) : (pay && pay.helper ? 'Helper ' + pay.helper + ' pts at ' + money(S.HELPER_RATE) : money(0) + ' bonus so far'); }
   st.append(s1, s2); g.append(bar, st);
+  const ex = dayExtras(current);
+  if(ex.total){ const xr = document.createElement('div'); xr.className = 'g-basket';
+    const l = document.createElement('span'), r = document.createElement('span');
+    l.textContent = ex.items.map(i => i.label + ' ' + money(i.dollars)).join(' · '); r.textContent = money(ex.total); xr.append(l, r); g.append(xr); }
 }
 
 const localDay = (ms) => { const a = new Date(ms); return a.getFullYear() + '-' + String(a.getMonth()+1).padStart(2,'0') + '-' + String(a.getDate()).padStart(2,'0'); };
@@ -1527,6 +1535,7 @@ function checkerReport(d){
   if(money && money.helper) lines.push('Helper 6–9 PM: ' + money.helper + ' pts at $' + S.HELPER_RATE + ' = $' + money.helper * S.HELPER_RATE + ' (sign-up fee not included) · day total $' + money.dollars);
   else if(helperOn(d)) lines.push('Helper 6–9 PM: signed up, no points signed 6–9 PM yet');
   if(sosT) lines.push('SOS help: ' + sosT + (money && money.sos ? ' · ' + money.sos + ' pts at $' + S.OFF_RATE + (money.off ? '' : ' (past ' + S.SOS_UNLOCK + ' over target, on top of the cap)') : money && !money.off ? ' · no SOS points past ' + S.SOS_UNLOCK + ' over target' : ''));
+  { const ex = dayExtras(d); if(ex.total) lines.push('Shift pay: ' + ex.items.map(i => i.label + ' $' + i.dollars).join(' · ') + ' = $' + ex.total); }
   if(late) lines.push('Late reads (+' + M.LATE_BONUS + ' each): ' + late);
   if(hardwareOn(d)) lines.push('Spine CT hardware (+' + M.HARDWARE_BONUS + ' each): ' + hardwareOn(d));
   lines.push('');
@@ -1549,7 +1558,8 @@ function checkerReport(d){
   const payload = { who, day: d, summary: { shift: shifts, target: tg ? tg.target : null, exams: shiftRows(d).length, points: total,
       over: tg ? total - tg.target : 0, paidPts: money && !money.off ? money.paid : 0, offPts: money && money.off ? money.paid : 0, past: money && !money.off ? money.past : 0,
       dollars: money ? money.dollars : 0, late, hardware: hardwareOn(d), sosPts: money ? money.sos || 0 : 0, sosTimes: sosT, helperPts: money ? money.helper || 0 : 0,
-      officeXrays: money ? money.officeXray || 0 : 0, officeUsPts: money ? money.officeUs || 0 : 0, officeTimes: offT },
+      officeXrays: money ? money.officeXray || 0 : 0, officeUsPts: money ? money.officeUs || 0 : 0, officeTimes: offT,
+      onsite: dayExtras(d).onsite, drive: dayExtras(d).drive, shiftDiff: dayExtras(d).diff },
     rows: rows.map(r => ({ time: r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', category: cat(r), points: entryPts(r), late: !!r.late && !officeKind(r), source: r.source || '', sos: isSos(d, r.signed), helper: isHelper(d, r.signed), office: !tg && officeKind(r) ? officeKind(r) : '' })) };
   if(hardwareOn(d)) payload.rows.push({ time: '', category: 'Spine CT hardware x' + hardwareOn(d), points: hardwareOn(d) * M.HARDWARE_BONUS, late: false, source: 'manual' });
   // Subject: "Ware Dec 18, 2026 1-9 211 points" (the shift as the schedule names it, without "SHIFT").
