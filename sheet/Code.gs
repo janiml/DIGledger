@@ -8,7 +8,7 @@
  * no accession numbers. It adds its own tabs and never touches the sheet's other tabs:
  *   Days    one row per radiologist per day (totals and pay)
  *   Months  totals per radiologist per month (a formula over Days)
- *   <name>  one tab per radiologist, one row per exam
+ *   Exams   everyone's exams, one row per exam, with a Radiologist column
  * It also reads a "Helpers" tab, if there is one: paste the SignUpGenius helper-shift export
  * there (or type a date and a name on each row) and the app shows who the day's helper is.
  * Only the date and the name go to the app, never the email addresses.
@@ -16,7 +16,7 @@
  * its own tabs, apart from shift work:
  *   VRAD Days    one row per radiologist per day per option (exams, points, pay)
  *   VRAD Months  totals per radiologist per month per option
- *   VRAD <name>  one tab per radiologist, one row per VRAD exam
+ *   VRAD Exams   everyone's VRAD exams, one row per exam, with a Radiologist column
  * Pay tabs, one set per pay period (the 21st to the 20th), named for the month it ends in:
  *   Points <Month Year>        points over target per radiologist per day, and their pay
  *   VRAD <Month Year>          VRAD pay per radiologist per day: DIG (office US/CT/MR), DIG XR
@@ -28,13 +28,15 @@
  * They're formulas over Days and VRAD Days, made when a day is first sent, so they stay current
  * when a day is sent again. Notes typed into them are kept. DIG Ledger → Build pay tabs makes
  * them for days sent before this version; DIG Ledger → Lock this month turns a paid month into
- * fixed numbers.
+ * fixed numbers and hides all but its Pay Summary.
  * Sending the same day again replaces that day's rows, so a re-send never double counts.
  */
 
 const DAYS_HEAD = ['Date', 'Month', 'Radiologist', 'Shift', 'Target', 'Exams', 'Points', 'Over target',
   'Paid pts over target', 'Off-day pts', 'SOS pts at $10', 'SOS times', 'Over cap (not paid)', 'Bonus $', 'Late reads', 'Hardware', 'Sent', 'Helper pts at $7', 'Office X-rays at $7', 'Office US pts at $5', 'On-site $', 'Drive $', 'Shift diff $'];
 const EXAM_HEAD = ['Date', 'Time signed', 'Category', 'Points', 'Late', 'SOS', 'How added', 'Sent', 'Helper', 'Office'];
+// Everyone's exams share one tab, with a Radiologist column to filter by.
+const ALL_EXAM_HEAD = ['Date', 'Radiologist'].concat(EXAM_HEAD.slice(1));
 
 function doPost(e) {
   try {
@@ -100,7 +102,36 @@ function tab(ss, name, head) {
 function dropDay(sh, day, col, val) {
   const n = sh.getLastRow(); if (n < 2) return;
   const vals = sh.getRange(2, 1, n - 1, Math.max(col || 1, 1)).getDisplayValues();
-  for (let i = vals.length - 1; i >= 0; i--) if (vals[i][0] === day && (!col || vals[i][col - 1] === val)) sh.deleteRow(i + 2);
+  // A day's rows were sent together, so they sit together: delete each run in one go.
+  for (let i = vals.length - 1; i >= 0; i--) {
+    if (!(vals[i][0] === day && (!col || vals[i][col - 1] === val))) continue;
+    let j = i; while (j > 0 && vals[j - 1][0] === day && (!col || vals[j - 1][col - 1] === val)) j--;
+    sh.deleteRows(j + 2, i - j + 1); i = j;
+  }
+}
+
+// Older scripts kept each radiologist's exams on a tab of their own ("Ware", "VRAD Ware"). Move
+// those rows into the shared Exams and VRAD Exams tabs, with the name, and remove the old tabs.
+const KNOWN_TABS = ['Days', 'VRAD Days', 'Months', 'VRAD Months', 'Pay Rates', 'Helpers', 'Exams', 'VRAD Exams'];
+function combineExamTabs(ss) {
+  ss.getSheets().forEach(sh => {
+    const name = sh.getName();
+    if (KNOWN_TABS.indexOf(name) >= 0 || KINDS.some(k => name.indexOf(k) === 0 && /^[A-Z][a-z]+ \d{4}$/.test(name.slice(k.length)))) return;
+    const w = sh.getLastColumn(), n = sh.getLastRow(); if (w < 4 || n < 1) return;
+    const head = sh.getRange(1, 1, 1, w).getDisplayValues()[0];
+    const vrad = /^VRAD /.test(name) && head[1] === 'Time signed' && head[2] === 'Option' && head[3] === 'Category';
+    const plain = !vrad && head[1] === 'Time signed' && head[2] === 'Category' && head[3] === 'Points';
+    if (!vrad && !plain) return;
+    const who = vrad ? name.slice(5) : name, H = vrad ? ALL_VRAD_EXAM_HEAD : ALL_EXAM_HEAD, old = vrad ? VRAD_EXAM_HEAD : EXAM_HEAD;
+    const to = tab(ss, vrad ? 'VRAD Exams' : 'Exams', H); to.getRange('A:A').setNumberFormat('@');
+    if (n > 1) {
+      const rows = sh.getRange(2, 1, n - 1, w).getValues().filter(r => r[0] !== '').map(r => {
+        const by = {}; head.forEach((h, i) => { by[h] = r[i]; });
+        return [String(r[0]), who].concat(old.slice(1).map(h => by[h] == null ? '' : by[h])); });
+      if (rows.length) to.getRange(to.getLastRow() + 1, 1, rows.length, H.length).setValues(rows);
+    }
+    ss.deleteSheet(sh);
+  });
 }
 
 function save(ss, who, day, d) {
@@ -113,11 +144,12 @@ function save(ss, who, day, d) {
   const last = days.getLastRow();
   if (last > 2) days.getRange(2, 1, last - 1, DAYS_HEAD.length).sort([{ column: 1, ascending: false }, { column: 3, ascending: true }]);
 
-  const ex = tab(ss, who, EXAM_HEAD);
+  combineExamTabs(ss);
+  const ex = tab(ss, 'Exams', ALL_EXAM_HEAD);
   ex.getRange('A:A').setNumberFormat('@');
-  dropDay(ex, day);
-  const rows = (d.rows || []).map(r => [day, r.time || '', r.category || '', Number(r.points) || 0, r.late ? 'yes' : '', r.sos ? 'yes' : '', r.source || '', now, r.helper ? 'yes' : '', r.office === 'xray' ? 'X-ray $7' : r.office === 'us' ? 'US $5/pt' : '']);
-  if (rows.length) ex.getRange(ex.getLastRow() + 1, 1, rows.length, EXAM_HEAD.length).setValues(rows);
+  dropDay(ex, day, 2, who);
+  const rows = (d.rows || []).map(r => [day, who, r.time || '', r.category || '', Number(r.points) || 0, r.late ? 'yes' : '', r.sos ? 'yes' : '', r.source || '', now, r.helper ? 'yes' : '', r.office === 'xray' ? 'X-ray $7' : r.office === 'us' ? 'US $5/pt' : '']);
+  if (rows.length) ex.getRange(ex.getLastRow() + 1, 1, rows.length, ALL_EXAM_HEAD.length).setValues(rows);
 
   const m = ss.getSheetByName('Months') || ss.insertSheet('Months');
   m.getRange('A1').setFormula('=QUERY(Days!A:W,"select B, C, count(A), sum(F), sum(G), sum(I), sum(J), sum(K), sum(R), sum(S), sum(T), sum(M), sum(N), sum(O), sum(U), sum(V), sum(W) where B is not null group by B, C order by B desc, C label count(A) \'Days\', sum(F) \'Exams\', sum(G) \'Points\', sum(I) \'Paid pts over target\', sum(J) \'Off-day pts\', sum(K) \'SOS pts\', sum(R) \'Helper pts\', sum(S) \'Office X-rays\', sum(T) \'Office US pts\', sum(M) \'Over cap\', sum(N) \'Bonus $\', sum(O) \'Late reads\', sum(U) \'On-site $\', sum(V) \'Drive $\', sum(W) \'Shift diff $\'",1)');
@@ -127,6 +159,7 @@ function save(ss, who, day, d) {
 
 const VRAD_DAYS_HEAD = ['Date', 'Month', 'Radiologist', 'Option', 'Times', 'Exams', 'Points', 'Rate $', 'Paid per', 'Pay $', 'Sent'];
 const VRAD_EXAM_HEAD = ['Date', 'Time signed', 'Option', 'Category', 'Points', 'Late', 'Pay $', 'How added', 'Sent'];
+const ALL_VRAD_EXAM_HEAD = ['Date', 'Radiologist'].concat(VRAD_EXAM_HEAD.slice(1));
 
 function saveVrad(ss, who, day, d) {
   const now = new Date();
@@ -139,11 +172,12 @@ function saveVrad(ss, who, day, d) {
   const last = days.getLastRow();
   if (last > 2) days.getRange(2, 1, last - 1, VRAD_DAYS_HEAD.length).sort([{ column: 1, ascending: false }, { column: 3, ascending: true }, { column: 4, ascending: true }]);
 
-  const ex = tab(ss, 'VRAD ' + who, VRAD_EXAM_HEAD);
+  combineExamTabs(ss);
+  const ex = tab(ss, 'VRAD Exams', ALL_VRAD_EXAM_HEAD);
   ex.getRange('A:A').setNumberFormat('@');
-  dropDay(ex, day);
-  const rows = (d.rows || []).map(r => [day, r.time || '', r.option || '', r.category || '', Number(r.points) || 0, r.late ? 'yes' : '', Number(r.dollars) || 0, r.source || '', now]);
-  if (rows.length) ex.getRange(ex.getLastRow() + 1, 1, rows.length, VRAD_EXAM_HEAD.length).setValues(rows);
+  dropDay(ex, day, 2, who);
+  const rows = (d.rows || []).map(r => [day, who, r.time || '', r.option || '', r.category || '', Number(r.points) || 0, r.late ? 'yes' : '', Number(r.dollars) || 0, r.source || '', now]);
+  if (rows.length) ex.getRange(ex.getLastRow() + 1, 1, rows.length, ALL_VRAD_EXAM_HEAD.length).setValues(rows);
 
   const m = ss.getSheetByName('VRAD Months') || ss.insertSheet('VRAD Months');
   m.getRange('A1').setFormula('=QUERY(\'VRAD Days\'!A:J,"select B, C, D, count(A), sum(F), sum(G), sum(J) where B is not null group by B, C, D order by B desc, C, D label count(A) \'Days\', sum(F) \'Exams\', sum(G) \'Points\', sum(J) \'Pay $\'",1)');
@@ -266,7 +300,7 @@ function summaryNames(ss, p, who) {
 }
 
 // Newest pay period first (Summary, Points, VRAD, Helper Shift), one tab color per period; then
-// Pay Rates, the data tabs and the per-radiologist tabs.
+// Pay Rates and the data tabs. A locked (paid) month's tabs other than its Pay Summary are hidden.
 const KINDS = ['Pay Summary ', 'Points ', 'VRAD ', 'Helper Shift '];
 const TAB_COLORS = ['#0f6e6e', '#6b4fbb', '#b5651d', '#2e7d32', '#c0392b', '#1f5fa8'];
 function tidyTabs(ss) {
@@ -275,7 +309,7 @@ function tidyTabs(ss) {
     if (m && MONTHS.indexOf(m[1]) >= 0) months[n.slice(k.length)] = Number(m[2]) * 12 + MONTHS.indexOf(m[1]); }));
   const order = [];
   Object.keys(months).sort((a, b) => months[b] - months[a]).forEach(m => KINDS.forEach(k => { if (all.indexOf(k + m) >= 0) order.push(k + m); }));
-  ['Pay Rates', 'Days', 'VRAD Days', 'Months', 'VRAD Months', 'Helpers'].forEach(n => { if (all.indexOf(n) >= 0) order.push(n); });
+  ['Pay Rates', 'Days', 'Exams', 'VRAD Days', 'VRAD Exams', 'Months', 'VRAD Months', 'Helpers'].forEach(n => { if (all.indexOf(n) >= 0) order.push(n); });
   all.forEach(n => { if (order.indexOf(n) < 0) order.push(n); });
   order.forEach((n, i) => { const sh = ss.getSheetByName(n); ss.setActiveSheet(sh); ss.moveActiveSheet(i + 1); });
   Object.keys(months).forEach(m => { const c = TAB_COLORS[months[m] % TAB_COLORS.length]; KINDS.forEach(k => { const sh = ss.getSheetByName(k + m); if (sh) sh.setTabColor(c); }); });
@@ -295,6 +329,8 @@ function lockMonth() {
   const vals = tabs.map(sh => sh.getLastRow() && sh.getLastColumn() ? sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getValues() : null);
   tabs.forEach((sh, i) => { if (vals[i]) sh.getRange(1, 1, vals[i].length, vals[i][0].length).setValues(vals[i]); });
   sum.getRange(1, 1).setValue(sum.getRange(1, 1).getDisplayValues()[0][0] + ' · LOCKED (paid)');
+  // Paid months stay out of the way: only their Pay Summary stays in view (View → Hidden sheets shows the rest).
+  tabs.forEach(sh => { if (sh !== sum) sh.hideSheet(); });
   ui.alert(m + ' is locked.');
 }
 
@@ -425,6 +461,7 @@ function helperPtsOn(ss, day) {
 // For days sent before the pay tabs existed: makes the tabs for every pay period with work.
 function buildPayTabs() {
   const ss = SpreadsheetApp.getActiveSpreadsheet(), seen = {};
+  combineExamTabs(ss);
   ['Days', 'VRAD Days'].forEach(t => {
     const sh = ss.getSheetByName(t); if (!sh || sh.getLastRow() < 2) return;
     sh.getRange(2, 1, sh.getLastRow() - 1, 3).getDisplayValues().forEach(r => {

@@ -1,8 +1,8 @@
 # Lisa's sheet: one-time setup (about 10 minutes, on a computer)
 
 Do this signed in to the productivity Gmail account. You can use the Google Sheet you
-already have: the script adds its own tabs (**Days**, **Months**, and one tab per
-radiologist) and doesn't touch your other tabs.
+already have: the script adds its own tabs (**Days**, **Months**, **Exams** and the pay tabs) and doesn't
+touch your other tabs.
 
 1. **Open the sheet.** Open your existing sheet, or make a new one at sheets.new.
 2. **Add the script.** Click **Extensions → Apps Script**. Delete everything in the
@@ -42,7 +42,13 @@ again replaces that day in the sheet, so a re-send never double counts.
 - **Days**: one row per radiologist per day, with shift, target, exams, points, points
   at $5 and $10, points over the cap, bonus $, late reads, hardware, and when it was sent.
 - **Months**: totals per radiologist per month. It updates itself.
-- **One tab per radiologist**: every exam, with the time signed, category and points.
+- **Exams**: every exam from everyone, one row each, with the date, radiologist, time signed,
+  category and points. To see one person, use **Data → Create filter view** and filter the
+  Radiologist column (a filter view is yours alone and doesn't change what others see).
+  Older versions kept one tab per radiologist; the first send after updating moves those rows
+  here and removes the old tabs.
+- **Locked months**: **DIG Ledger → Lock this month (paid)** also hides that month's Points, VRAD
+  and Helper Shift tabs, leaving its Pay Summary in view. **View → Hidden sheets** shows them.
 
 No patient names and no accession numbers are ever sent.
 
@@ -55,7 +61,7 @@ keeps the same web address, so the phones don't need updating.
 
 VRAD work (ER/INPT, Free Rad, Office PF, Office US/CT/MR, Mammo, Back Up) goes to this same
 sheet, in its own tabs: **VRAD Days** (one row per day per option), **VRAD Months**, and
-**VRAD <name>** (one row per exam). Nothing extra to set up: when `Code.gs` is updated, paste
+**VRAD Exams** (one row per exam, with the radiologist). Nothing extra to set up: when `Code.gs` is updated, paste
 the new version over the old one, then **Deploy → Manage deployments → (pencil) Edit →
 Version: New version → Deploy**. The Web app URL stays the same and GROUP_CODE stays as it is.
 
