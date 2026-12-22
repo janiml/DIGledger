@@ -255,7 +255,7 @@ if(typeof M.examWordsOnly === 'function'){ let fixed = 0;
 
 const pointsFor = (key) => key === 'cta_linked_pair' && !(key in state.points) ? pointsFor('ct_tavr') : (key in state.points) ? state.points[key] : (M.DEFAULT_POINTS[key] ? M.DEFAULT_POINTS[key][0] : 0);
 const labelFor = (key) => M.DEFAULT_POINTS[key] ? M.DEFAULT_POINTS[key][1] : 'Set by hand';
-const POINT_STEPS = [1,2,3,4,5,7,10,12,15,20,25];
+const POINT_STEPS = [1,2,3,4,5,7,10,12,14,15,20,25];
 
 // ---------- dates ----------
 const pad = (n) => String(n).padStart(2,'0');
