@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Manish Jani, Doctors Imaging Group, Gainesville, FL. All rights reserved. Not licensed for use, copying or changes without written permission.
 // DIG Ledger schedule support: reads a Lightning Bolt "schedule view" CSV export
 // and works out each day's point target from where you sat.
 (function (root) {
