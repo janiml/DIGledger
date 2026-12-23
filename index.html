@@ -676,7 +676,7 @@ function openTrade(d){
       if(!confirm('Trade ' + mailDay(d) + ' with ' + n + '?\n\nYou: ' + desc(theirs) + '\n' + n + ': ' + desc(mine))) return;
       list.querySelectorAll('button').forEach(x => x.disabled = true); b.textContent = 'Saving the trade…';
       try{ const out = await postSwap({ action: 'swap', d, a: me, b: n, aWas: mine, bWas: theirs });
-        if(!out.ok) throw new Error(out.error === 'taken' ? 'one of you already has a trade that day. Undo it first.' : out.error === 'changed' ? 'the schedule changed. Close the app, open it again and retry.' : (out.error || 'the sheet said no'));
+        if(!out.ok) throw new Error(out.error === 'taken' ? 'one of you already has a trade that day. Undo it first.' : out.error === 'bad' ? 'the sheet doesn\'t take trades yet (its script needs the update).' : out.error === 'changed' ? 'the schedule changed. Close the app, open it again and retry.' : (out.error || 'the sheet said no'));
         closeSheet(); render(); toast('Traded with ' + n + ' for ' + prettyDay(d)); }
       catch(e){ list.querySelectorAll('button').forEach(x => x.disabled = false); b.textContent = n + ' · ' + desc(theirs); toast('Could not trade: ' + (e && e.message || e)); }
     };
