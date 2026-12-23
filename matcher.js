@@ -1,3 +1,4 @@
+// Copyright (c) 2026 Dr. Jani. All rights reserved. Not licensed for use, copying or changes without written permission.
 /* DIG Ledger — exam matching and worklist parsing.
    Pure functions, no DOM. Shared by the app and the test script. */
 (function (root) {
