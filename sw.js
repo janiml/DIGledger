@@ -1,6 +1,6 @@
 // DIG Ledger offline support.
 // App files are cached on install; the text-reading engine and fonts are cached the first time they load.
-const VERSION = 'dig-ledger-v91';
+const VERSION = 'dig-ledger-v93';
 const APP_FILES = [
   './',
   './index.html',

@@ -47,7 +47,12 @@ function doPost(e) {
     const code = PropertiesService.getScriptProperties().getProperty('GROUP_CODE');
     if (!code) return reply({ ok: false, error: 'nocode' });
     if (String(data.code || '').trim().toUpperCase() !== code.trim().toUpperCase()) return reply({ ok: false, error: 'code' });
-    if (data.action === 'helpers') return reply({ ok: true, helpers: helpers(SpreadsheetApp.getActiveSpreadsheet()) });
+    if (data.action === 'helpers') { const ss = SpreadsheetApp.getActiveSpreadsheet(); return reply({ ok: true, helpers: helpers(ss), swaps: swaps(ss) }); }
+    if (data.action === 'swap' || data.action === 'unswap') {
+      const lock = LockService.getScriptLock(); lock.waitLock(20000);
+      try { return reply(data.action === 'swap' ? addSwap(SpreadsheetApp.getActiveSpreadsheet(), data) : undoSwap(SpreadsheetApp.getActiveSpreadsheet(), data)); }
+      finally { lock.releaseLock(); }
+    }
     const who = String(data.who || '').replace(/[^A-Za-z .'-]/g, '').trim().slice(0, 40);
     // VRAD work sends its day as vday, so a sheet still on an older script (no VRAD tabs)
     // turns it away instead of saving it over the shift day.
@@ -170,7 +175,7 @@ function dropDay(sh, day, col, val) {
 
 // Older scripts kept each radiologist's exams on a tab of their own ("Ware", "VRAD Ware"). Move
 // those rows into the shared Exams and VRAD Exams tabs, with the name, and remove the old tabs.
-const KNOWN_TABS = ['Schedule', 'Days', 'VRAD Days', 'Months', 'VRAD Months', 'Pay Rates', 'Helpers', 'Exams', 'VRAD Exams'];
+const KNOWN_TABS = ['Schedule', 'Days', 'VRAD Days', 'Months', 'VRAD Months', 'Pay Rates', 'Helpers', 'Exams', 'VRAD Exams', 'Swaps'];
 function combineExamTabs(ss) {
   ss.getSheets().forEach(sh => {
     const name = sh.getName();
@@ -380,7 +385,7 @@ function tidyTabs(ss) {
     if (m && MONTHS.indexOf(m[1]) >= 0) months[n.slice(k.length)] = Number(m[2]) * 12 + MONTHS.indexOf(m[1]); }));
   const order = [];
   Object.keys(months).sort((a, b) => months[b] - months[a]).forEach(m => KINDS.forEach(k => { if (all.indexOf(k + m) >= 0) order.push(k + m); }));
-  ['Pay Rates', 'Days', 'Exams', 'VRAD Days', 'VRAD Exams', 'Months', 'VRAD Months', 'Schedule', 'Helpers'].forEach(n => { if (all.indexOf(n) >= 0) order.push(n); });
+  ['Pay Rates', 'Days', 'Exams', 'VRAD Days', 'VRAD Exams', 'Months', 'VRAD Months', 'Schedule', 'Swaps', 'Helpers'].forEach(n => { if (all.indexOf(n) >= 0) order.push(n); });
   all.forEach(n => { if (order.indexOf(n) < 0) order.push(n); });
   order.forEach((n, i) => { const sh = ss.getSheetByName(n); ss.setActiveSheet(sh); ss.moveActiveSheet(i + 1); });
   Object.keys(months).forEach(m => { const c = TAB_COLORS[months[m] % TAB_COLORS.length]; KINDS.forEach(k => { const sh = ss.getSheetByName(k + m); if (sh) sh.setTabColor(c); }); });
@@ -575,6 +580,7 @@ function loadSchedule(ss, force) {
   rows.slice(hi + 1).forEach(r => { const a = clean(r[0]); if (!a || /^[-\s]+$/.test(a)) return;
     cols.forEach(([i, d]) => { const w = clean(r[i]); if (!w || /^-+$/.test(w) || HIDDEN_NAMES.indexOf(w.toLowerCase()) >= 0) return;
       const k = d + '\t' + w; (by[k] = by[k] || []).push(a); }); });
+  applySwaps(ss, by);
   const out = Object.keys(by).sort().map(k => { const [d, w] = k.split('\t'), list = by[k].join(', ');
     return [d, w, list].concat(extrasFor(list, d, w)); });
   const sh = tab(ss, 'Schedule', SCHEDULE_HEAD);
@@ -583,6 +589,60 @@ function loadSchedule(ss, force) {
   if (out.length) sh.getRange(2, 1, out.length, SCHEDULE_HEAD.length).setValues(out);
   props.setProperty('SCHEDULE_AT', String(Date.now()));
 }
+// ---------- shift trades ----------
+// A trade entered in the app swaps two people's whole day. The Swaps tab keeps every trade. A trade
+// holds for SWAP_DAYS days after the shift, and only while the group schedule (schedule.csv, from
+// Lightning Bolt) still shows both days as they were when traded: once it has the trade, or shows
+// something else, the schedule decides. Mirrors swapLive in the app's schedule.js.
+const SWAP_DAYS = 5;
+const SWAPS_HEAD = ['Date', 'Radiologist', 'Was', 'Traded with', 'Their shift', 'Entered', 'Status'];
+const cleanName = (x) => String(x || '').replace(/[^A-Za-z .'-]/g, '').trim().slice(0, 40);
+const cleanList = (l) => (Array.isArray(l) ? l : []).map(x => String(x || '').replace(/\s+/g, ' ').trim().slice(0, 60)).filter(x => x);
+const sameDay = (x, y) => cleanList(x).sort().join('|') === cleanList(y).sort().join('|');
+function swapRows(ss) {
+  const sh = ss.getSheetByName('Swaps'); if (!sh || sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, SWAPS_HEAD.length).getDisplayValues().map((r, i) => ({ row: i + 2,
+    d: r[0], a: r[1], aWas: r[2] ? r[2].split(' + ') : [], b: r[3], bWas: r[4] ? r[4].split(' + ') : [], status: r[6] }))
+    .filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x.d) && x.a && x.b && x.status !== 'Undone');
+}
+// Recent trades, for the app (it decides which still hold, against the schedule it has).
+function swaps(ss) {
+  const since = iso(new Date(Date.now() - (SWAP_DAYS + 3) * 86400000));
+  return swapRows(ss).filter(x => x.d >= since).map(x => ({ d: x.d, a: x.a, b: x.b, aWas: x.aWas, bWas: x.bWas }));
+}
+function addSwap(ss, data) {
+  const d = String(data.d || ''), a = cleanName(data.a), b = cleanName(data.b), aWas = cleanList(data.aWas), bWas = cleanList(data.bWas);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !a || !b || a === b) return { ok: false, error: 'bad' };
+  if (swapRows(ss).some(x => x.d === d && [x.a, x.b].some(n => n === a || n === b))) return { ok: false, error: 'taken' };
+  const sh = tab(ss, 'Swaps', SWAPS_HEAD);
+  sh.getRange('A:A').setNumberFormat('@');
+  sh.appendRow([d, a, aWas.join(' + '), b, bWas.join(' + '), new Date(), 'Entered in the app']);
+  loadSchedule(ss, true);
+  try { payTabs(ss, d, [a, b]); } catch (e) {}
+  return { ok: true, swaps: swaps(ss) };
+}
+function undoSwap(ss, data) {
+  const d = String(data.d || ''), who = cleanName(data.who), sh = ss.getSheetByName('Swaps');
+  const hit = swapRows(ss).filter(x => x.d === d && (x.a === who || x.b === who));
+  if (!sh || !hit.length) return { ok: true, swaps: swaps(ss) };
+  hit.forEach(x => sh.getRange(x.row, 7).setValue('Undone'));
+  loadSchedule(ss, true);
+  return { ok: true, swaps: swaps(ss) };
+}
+// Put live trades into the schedule read from schedule.csv. by: { 'date\tname': [assignments] }.
+function applySwaps(ss, by) {
+  const now = iso(new Date());
+  swapRows(ss).forEach(x => {
+    const lim = new Date(x.d + 'T12:00:00'); lim.setDate(lim.getDate() + SWAP_DAYS);
+    if (now > iso(lim)) return;
+    const ka = x.d + '\t' + x.a, kb = x.d + '\t' + x.b;
+    if (!sameDay(by[ka], x.aWas) || !sameDay(by[kb], x.bWas)) return;
+    const va = by[ka], vb = by[kb];
+    if (vb && vb.length) by[ka] = vb.slice(); else delete by[ka];
+    if (va && va.length) by[kb] = va.slice(); else delete by[kb];
+  });
+}
+
 // Radiologists with on-site, drive or shift diff pay in a pay period, up to today.
 function scheduledNames(ss, p) {
   const sh = ss.getSheetByName('Schedule'); if (!sh || sh.getLastRow() < 2) return [];

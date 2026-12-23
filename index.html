@@ -101,6 +101,7 @@ button{cursor:pointer}
 .btn:disabled{opacity:.5;cursor:default}
 .hint{font-size:13px;color:var(--muted);margin:-8px 2px 0}
 #helperWho{color:var(--teal);font-weight:600}
+#tradeLine{cursor:pointer;color:var(--teal)}
 
 .install{background:var(--amber-wash);border:1px solid var(--amber);border-radius:12px;padding:12px 14px;font-size:14px;display:flex;gap:10px;align-items:flex-start}
 .install b{display:block;margin-bottom:2px}
@@ -206,6 +207,7 @@ h2{font-family:var(--mono);font-size:11.5px;letter-spacing:.12em;text-transform:
     <input type="file" id="camInput" accept="image/*" capture="environment" hidden>
   </div>
   <p class="hint" id="helperWho" hidden></p>
+  <p class="hint" id="tradeLine" role="button" tabindex="0" hidden></p>
   <p class="hint">Take one photo per page of Completed Jobs: stand back a step, hold the phone straight on, tap the text to focus, no flash. Patient names are never saved.</p>
 
   <section>
@@ -280,7 +282,21 @@ const hardwareOn = (d) => Math.min(state.hardware[d] || 0, spineCount(d));
 // The shift's points: VRAD work is paid and sent on its own.
 const dayTotal = (d) => shiftRows(d).reduce((s,r)=>s+entryPts(r),0) + hardwareOn(d) * M.HARDWARE_BONUS;
 // ---------- schedule targets ----------
-const shiftsOn = (d) => (state.schedule && state.schedule.days[d]) || [];
+// Shift trades, from the Swaps tab of Lisa's sheet: [{ d, a, b, aWas, bWas }].
+const swapList = () => (state.swapList && state.swapList.list) || [];
+let dvKey = null, dvVal = null;
+// Your days on the schedule, with live trades in place.
+const myDays = () => {
+  const sc = state.schedule; if(!sc) return {};
+  if(!sc.name || typeof S.swappedDays !== 'function') return sc.days || {};
+  const k = sc.name + '|' + today() + '|' + (sc.rev || '') + '|' + (sc.sharedSig || '') + '|' + JSON.stringify(swapList());
+  if(k !== dvKey){ dvKey = k; dvVal = S.swappedDays(sc.all, sc.name, swapList(), today()); }
+  return dvVal;
+};
+// The live trade you're in on a day, if any.
+const myTrade = (d) => { const sc = state.schedule; if(!sc || !sc.name || typeof S.swapLive !== 'function') return null;
+  return swapList().find(x => x.d === d && (x.a === sc.name || x.b === sc.name) && S.swapLive(x, sc.all, today())) || null; };
+const shiftsOn = (d) => (state.schedule && myDays()[d]) || [];
 const targetOn = (d) => S.dayTarget(shiftsOn(d), state.targets);
 const titleCase = (s) => String(s).toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase()).replace(/\b(Lc|Nfr|Ir|Dic|Wd|We|Hol|Inv|Prg|Gnv|Vip|Weg)\b/g, (m) => m.toUpperCase());
 const shiftLabel = (d) => { const s = state.schedule && S.readingShift(shiftsOn(d), state.targets); return s ? titleCase(s.assignment) : ''; };
@@ -403,6 +419,7 @@ async function fetchHelpers(force){
     const out = await res.json();
     // An older sheet script doesn't know this request: leave the list alone.
     if(out && out.ok && out.helpers && typeof out.helpers === 'object'){ state.helperList = { at: Date.now(), list: out.helpers }; save(); renderSos(); }
+    if(out && out.ok && Array.isArray(out.swaps)){ state.swapList = { at: Date.now(), list: out.swaps }; save(); render(); }
   }catch(e){}
   finally{ helperFetching = false; }
 }
@@ -606,6 +623,65 @@ function renderSos(){
   o.classList.toggle('on', !!oon); o.textContent = oon ? 'Office PF / US on · ' + clockOf(oon.s) : 'Office PF / US';
   const w = $('helperWho'), wt = helperWhoText(current);
   w.hidden = !wt; w.textContent = wt;
+  renderTrade();
+}
+// ---------- shift trades ----------
+// A trade swaps your whole day on the schedule with someone else's, so no two people hold the same
+// shift. It goes to Lisa's sheet (Swaps tab), which moves both of you, and shows on the other
+// person's phone too. It holds for SWAP_DAYS days after the shift; after that the group schedule decides.
+function canTrade(d){ const sc = state.schedule; return !!(sc && sc.name && sc.span && sc.span[d] && typeof S.swapLive === 'function' && d >= S.addDays(today(), -S.SWAP_DAYS)); }
+function renderTrade(){
+  const t = $('tradeLine'), d = current, tr = myTrade(d), sc = state.schedule;
+  if(tr){ const other = tr.a === sc.name ? tr.b : tr.a;
+    t.textContent = '⇄ Traded with ' + other + ' · you were ' + ((tr.a === sc.name ? tr.aWas : tr.bWas).map(titleCase).join(', ') || 'off') + ' · tap to change'; t.hidden = false; return; }
+  t.hidden = !canTrade(d); t.textContent = 'Traded shifts this day? Tap to record it';
+}
+// Tapping the shift box opens trades too.
+$('dayGoal').onclick = (e) => { if(canTrade(current) && sheetOn()) $('tradeLine').onclick(e); };
+$('tradeLine').onclick = () => { try{ openTrade(current); }catch(e){ toast('Trades could not open: ' + (e && e.message || e)); } };
+async function postSwap(body){
+  const res = await fetch(sheetUrl(), { method: 'POST', body: JSON.stringify(Object.assign({ code: state.sheetCode }, body)) });
+  const out = await res.json();
+  if(out && out.ok && Array.isArray(out.swaps)){ state.swapList = { at: Date.now(), list: out.swaps }; save(); }
+  return out || {};
+}
+function openTrade(d){
+  if(!canTrade(d)) return toast('Trades can be recorded for your days on the schedule, up to ' + S.SWAP_DAYS + ' days back.');
+  if(!sheetOn()) return toast('Connect Lisa\'s sheet first (send a day once with the group code): trades go through the sheet.');
+  fetchHelpers(true);
+  const sc = state.schedule, me = sc.name, tr = myTrade(d), sheet = openSheet();
+  const mine = (sc.all[me] || {})[d] || [];
+  const desc = (l) => l && l.length ? l.map(titleCase).join(', ') : 'off';
+  sheet.innerHTML = '<h3>Trade shifts · ' + prettyDay(d) + '</h3><div class="sub" id="trTxt"></div><div id="trList" style="display:grid;gap:8px;max-height:46vh;overflow:auto"></div><div class="sheet-actions" id="trAct"><button class="btn btn-quiet" id="trClose">Close</button></div>';
+  const txt = sheet.querySelector('#trTxt'), list = sheet.querySelector('#trList');
+  sheet.querySelector('#trClose').onclick = closeSheet;
+  if(tr){
+    const other = tr.a === me ? tr.b : tr.a;
+    txt.textContent = 'You traded with ' + other + ': you work ' + desc(tr.a === me ? tr.bWas : tr.aWas) + ' and ' + other + ' works ' + desc(tr.a === me ? tr.aWas : tr.bWas) + '. Undo it to go back to the schedule.';
+    const b = document.createElement('button'); b.className = 'btn btn-quiet'; b.textContent = 'Undo this trade';
+    b.onclick = async () => { b.disabled = true; b.textContent = 'Undoing…';
+      try{ const out = await postSwap({ action: 'unswap', d, who: me });
+        if(!out.ok) throw new Error(out.error || 'the sheet said no');
+        closeSheet(); render(); toast('Trade undone for ' + prettyDay(d)); }
+      catch(e){ b.disabled = false; b.textContent = 'Undo this trade'; toast('Could not undo: ' + (e && e.message || e)); } };
+    list.append(b); return;
+  }
+  txt.textContent = 'You\'re on ' + desc(mine) + '. Pick who you traded with: you take their day and they take yours. Lightning Bolt decides again ' + S.SWAP_DAYS + ' days after the shift.';
+  const people = Object.keys(sc.all).filter(n => n !== me && S.isListed(n) && (sc.all[n] || {})[d] && sc.all[n][d].length).sort();
+  if(!people.length){ txt.textContent = 'Nobody else is on the schedule this day.'; return; }
+  people.forEach(n => {
+    const theirs = sc.all[n][d], b = document.createElement('button'); b.className = 'btn btn-quiet'; b.style.textAlign = 'left';
+    b.textContent = n + ' · ' + desc(theirs);
+    b.onclick = async () => {
+      if(!confirm('Trade ' + mailDay(d) + ' with ' + n + '?\n\nYou: ' + desc(theirs) + '\n' + n + ': ' + desc(mine))) return;
+      list.querySelectorAll('button').forEach(x => x.disabled = true); b.textContent = 'Saving the trade…';
+      try{ const out = await postSwap({ action: 'swap', d, a: me, b: n, aWas: mine, bWas: theirs });
+        if(!out.ok) throw new Error(out.error === 'taken' ? 'one of you already has a trade that day. Undo it first.' : out.error === 'bad' ? 'the sheet doesn\'t take trades yet (its script needs the update).' : out.error === 'changed' ? 'the schedule changed. Close the app, open it again and retry.' : (out.error || 'the sheet said no'));
+        closeSheet(); render(); toast('Traded with ' + n + ' for ' + prettyDay(d)); }
+      catch(e){ list.querySelectorAll('button').forEach(x => x.disabled = false); b.textContent = n + ' · ' + desc(theirs); toast('Could not trade: ' + (e && e.message || e)); }
+    };
+    list.append(b);
+  });
 }
 function renderGoal(){
   renderSos();
@@ -1321,7 +1397,7 @@ function showReview(found, dates, photos){
     let late = !noLate && f.ageDays != null && f.ageDays >= M.LATE_DAYS;
     let lateAsk = null;
     if(!noLate && doubt && (doubt.readAge >= M.LATE_DAYS) !== late){ lateAsk = { msg: doubtTxt + 'Counted as done the day it was read (not late). Change it if it really was read late.', readAge: doubt.readAge, fixedAge: f.ageDays }; late = false; }
-    let day = S.creditDay(f.signedDate, f.signedTime, state.schedule && state.schedule.name ? state.schedule.days : null, state.targets);
+    let day = S.creditDay(f.signedDate, f.signedTime, state.schedule && state.schedule.name ? myDays() : null, state.targets);
     if(day && day > today()) day = today();   // never credit a day that hasn't happened
     rows.push({ signed, id, repeat, force: false, photo: f.photo, linked: !!f.linked, choice, choiceMsg, day, signedDate: f.signedDate, exam: f.exam, accession: f.accession, akey: k, key, points, ask: c.ask || null, norm, remember: !(f.unreadable || f.partial || f.guessed), guessed: !!f.guessed, late, lateAsk, ageDays: f.ageDays });
   }
@@ -1767,7 +1843,7 @@ function mergeSchedule(p){
   for(const n in all) if(!S.isListed(n)) delete all[n];
   const names = Object.keys(all).filter(n => Object.keys(all[n]).length).sort();
   const name = old && names.includes(old.name) ? old.name : null;
-  state.schedule = Object.assign({}, old, { all, names, span, from: allDates[0], to: allDates[allDates.length-1], name, days: name ? all[name] : {} });
+  state.schedule = Object.assign({}, old, { rev: Date.now(), all, names, span, from: allDates[0], to: allDates[allDates.length-1], name, days: name ? all[name] : {} });
   save();
 }
 

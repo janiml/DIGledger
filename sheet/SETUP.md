@@ -120,3 +120,18 @@ signed up on SignUpGenius for that evening. Points signed 6–9 PM still pay $7 
 
 If there's an older Helpers tab with a pasted export, clear it first: the script writes the list itself.
 
+
+## Shift trades
+
+When two radiologists trade a day, either one records it in the app: tap the shift box (or
+"Traded shifts this day?") and pick who they traded with. A trade swaps the two people's whole day,
+so nobody ends up on the same shift.
+
+- The trade goes to the **Swaps** tab (date, both names, both original shifts, when it was entered).
+  The Schedule tab, and so on-site, drive and shift diff pay, moves both people right away, and the
+  other person's app shows the trade the next time it's opened.
+- Either person can undo it from the app; the row stays on the Swaps tab marked **Undone**.
+- Lightning Bolt decides in the end: a trade holds for **5 days after the shift**, and only while the
+  schedule export still shows both days as they were. Once a new export has the trade (or shows
+  something else), the export is used.
+- To cancel a trade by hand, type `Undone` in its Status cell, then run DIG Ledger → Build pay tabs.
