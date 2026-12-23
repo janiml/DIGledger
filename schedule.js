@@ -255,7 +255,28 @@
     return minutes != null && minutes >= SOS_EVENING;
   }
 
-  const api = { shiftExtras, ONSITE_PAY, OFFICE_XRAY, OFFICE_US_RATE, dayPay, sosHours, SOS_UNLOCK, helperHours, isWeekend, HELPER_RATE, capFor, CAP_WEEKDAY, CAP_WEEKEND, OFF_RATE, HIDDEN_NAMES, isListed, shiftHours, readingShift, creditDay, addDays, parseCsv, parseSchedule, defaultTarget, dayTarget, bonus, BONUS_PER_POINT };
+  // Shift trades entered in the app. A trade swaps two people's whole day on the schedule. It holds
+  // while the shift is no more than SWAP_DAYS days past, and only while the group schedule still shows
+  // both people's days as they were when they traded: once Lightning Bolt has the trade (or shows
+  // something else), the schedule decides. swaps: [{ d, a, b, aWas: [...], bWas: [...] }].
+  const SWAP_DAYS = 5;
+  const sameDay = (x, y) => (x || []).map(clean).sort().join('|') === (y || []).map(clean).sort().join('|');
+  function swapLive(s, all, today) {
+    return !!s && today <= addDays(s.d, SWAP_DAYS) && sameDay((all[s.a] || {})[s.d], s.aWas) && sameDay((all[s.b] || {})[s.d], s.bWas);
+  }
+  // One person's days with their live trades in place.
+  function swappedDays(all, name, swaps, today) {
+    const days = Object.assign({}, all[name] || {});
+    (swaps || []).forEach(s => {
+      if (s.a !== name && s.b !== name) return;
+      if (!swapLive(s, all, today)) return;
+      const v = s.a === name ? s.bWas : s.aWas;
+      if (v && v.length) days[s.d] = v.slice(); else delete days[s.d];
+    });
+    return days;
+  }
+
+  const api = { SWAP_DAYS, swapLive, swappedDays, shiftExtras, ONSITE_PAY, OFFICE_XRAY, OFFICE_US_RATE, dayPay, sosHours, SOS_UNLOCK, helperHours, isWeekend, HELPER_RATE, capFor, CAP_WEEKDAY, CAP_WEEKEND, OFF_RATE, HIDDEN_NAMES, isListed, shiftHours, readingShift, creditDay, addDays, parseCsv, parseSchedule, defaultTarget, dayTarget, bonus, BONUS_PER_POINT };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DIGSchedule = api;
 })(typeof window !== 'undefined' ? window : globalThis);
