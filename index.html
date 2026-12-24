@@ -277,7 +277,20 @@ function prettyDay(s){
 const dayRows = (d) => state.days[d] || [];
 // An exam's points plus its late bonus (exam waited LATE_DAYS+ days before it was read).
 // Office PF / US exams don't get the late point.
-const entryPts = (r) => (r.points||0) + (r.late && !officeKind(r) && !vradFlat(r) ? M.LATE_BONUS : 0);
+// The +1 for an old exam (read LATE_DAYS or more days after it was done) is for CT, MR and hospital
+// X-rays only. The accession tells the system: AB + 6 digits is the office system, A + 12 digits +
+// letters (H, LC, P…) the hospital. For an X-ray with no accession read, the reader says which.
+const LATE_CTMR = /^(ct|cta|mr|mra|mrv)_/;
+const xraySystem = (r) => { const a = String(r.accession || '').toUpperCase().replace(/\s+/g, '');
+  if(/^AB\d{5,7}$/.test(a)) return 'office'; if(/^A\d{10,14}[A-Z]{0,4}$/.test(a)) return 'hospital'; return r.xraySys || null; };
+// true: an old one gets the +1 · false: never · 'ask': an X-ray whose system isn't known yet.
+function lateKind(r){ const k = r.key || '';
+  if(LATE_CTMR.test(k)) return true;
+  if(OFFICE_XRAY_KEYS.includes(k)){ const sys = xraySystem(r); return sys === 'hospital' ? true : sys === 'office' ? false : 'ask'; }
+  return false; }
+const lateOk = (r) => !!r.late && lateKind(r) === true;
+const oldXrayAsk = (r) => !!r.late && lateKind(r) === 'ask';
+const entryPts = (r) => (r.points||0) + (lateOk(r) && !officeKind(r) && !vradFlat(r) ? M.LATE_BONUS : 0);
 const isSpineCt = (r) => M.SPINE_CT_KEYS.includes(r.key);
 const spineCount = (d) => dayRows(d).filter(isSpineCt).length;
 const hardwareOn = (d) => Math.min(state.hardware[d] || 0, spineCount(d));
@@ -535,8 +548,16 @@ function render(){
     const t = document.createElement('div'); t.className = 't';
     const ex = document.createElement('div'); ex.className = 'ex'; ex.textContent = r.exam || labelFor(r.key);
     const meta = document.createElement('div'); meta.className = 'meta';
-    meta.textContent = labelFor(r.key) + (r.accession ? ' · ' + r.accession : '') + (r.source==='manual' ? ' · by hand' : '') + (r.late ? ' · read ' + r.ageDays + ' days later' + (vradFlat(r) ? '' : ' +' + M.LATE_BONUS) : '') + (vradKind(r) ? ' · VRAD ' + vradOpt(vradKind(r)).label : '');
+    meta.textContent = labelFor(r.key) + (r.accession ? ' · ' + r.accession : '') + (r.source==='manual' ? ' · by hand' : '') + (r.late ? ' · read ' + r.ageDays + ' days later' + (lateOk(r) && !vradFlat(r) && !officeKind(r) ? ' +' + M.LATE_BONUS : '') : '') + (vradKind(r) ? ' · VRAD ' + vradOpt(vradKind(r)).label : '');
     t.append(ex, meta);
+    // An old X-ray with no accession read: hospital system (+1) or office?
+    if(r.late && OFFICE_XRAY_KEYS.includes(r.key) && !xraySystem(Object.assign({}, r, { xraySys: null }))){
+      const why = document.createElement('div'); why.className = 'why'; why.textContent = r.xraySys ? 'Old X-ray on the ' + r.xraySys + ' system' : 'Old X-ray: hospital system (+' + M.LATE_BONUS + ') or office?';
+      const xs = document.createElement('select'); xs.className = 'ptsel'; xs.style.marginTop = '6px'; xs.setAttribute('aria-label', 'Which system was ' + (r.exam || 'this X-ray') + ' on?');
+      xs.append(new Option('Pick…', ''), new Option('Hospital · +' + M.LATE_BONUS, 'hospital'), new Option('Office', 'office'));
+      xs.value = r.xraySys || ''; xs.onchange = () => { if(xs.value) r.xraySys = xs.value; else delete r.xraySys; save(); render(); };
+      t.append(why, xs);
+    }
     const sel = pointSelect(r.points, false);
     sel.className = 'ptsel'; sel.setAttribute('aria-label','Points for '+(r.exam||'exam'));
     sel.onchange = () => { r.points = Number(sel.value); r.edited = true; save(); render(); };
@@ -907,6 +928,22 @@ function askHardware(day, n, pts){
     chips.append(b);
   }
   sheet.querySelector('#hwSkip').onclick = () => { closeSheet(); toast('You can set it under the day\'s exams'); };
+}
+
+// Old X-rays with no accession read: how many were on the hospital system (+1 each)?
+function askOldXrays(list, n, pts, then){
+  const sheet = openSheet(), total = list.length;
+  sheet.innerHTML = '<h3></h3><div class="sub"></div><div class="hw-chips" role="group" aria-label="Old X-rays on the hospital system"></div><div class="sheet-actions" style="grid-template-columns:1fr"><button class="btn btn-quiet" id="oxSkip">Decide later</button></div>';
+  sheet.querySelector('h3').textContent = 'You read ' + total + ' X-ray' + (total===1?'':'s') + ' ' + M.LATE_DAYS + '+ days after ' + (total===1?'it was':'they were') + ' done. How many were on the hospital system?';
+  sheet.querySelector('.sub').textContent = 'Old hospital X-rays add ' + M.LATE_BONUS + ' point each; office X-rays don\'t. Added ' + n + (n===1?' exam':' exams') + ' · ' + pts + ' pts.';
+  const chips = sheet.querySelector('.hw-chips');
+  for(let i = 0; i <= total; i++){
+    const b = document.createElement('button'); b.className = 'hw-chip'; b.textContent = i;
+    b.onclick = () => { list.forEach((r, k) => r.xraySys = k < i ? 'hospital' : 'office'); save(); closeSheet(); render();
+      toast(i ? i + ' on the hospital system · +' + i * M.LATE_BONUS + ' pts' : 'All on the office system'); if(then) then(); };
+    chips.append(b);
+  }
+  sheet.querySelector('#oxSkip').onclick = () => { closeSheet(); toast('You can set it under the day\'s exams'); if(then) then(); };
 }
 
 // ---------- day nav ----------
@@ -1503,12 +1540,12 @@ function showReview(found, dates, photos){
       const t = document.createElement('div'); t.className = 't';
       const ex = document.createElement('div'); ex.className = 'ex'; ex.textContent = r.exam;
       const meta = document.createElement('div'); meta.className = 'meta';
-      meta.textContent = (isDup ? (r.repeat ? 'Same exam appears earlier in these photos · ' : r.maybeDup ? 'Probably already logged (nothing on this row to check) · ' : 'Already logged ' + (['Today','Yesterday'].includes(prettyDay(have.get(r.id))) ? prettyDay(have.get(r.id)).toLowerCase() : 'on ' + prettyDay(have.get(r.id))) + ' · ') : (r.key && r.key!=='learned' ? labelFor(r.key)+' · ' : r.key==='learned' ? 'Your earlier choice · ' : '')) + (r.accession || (r.signed ? 'signed ' + clockText(Number(r.signed.split(' ')[1])) : 'no accession read')) + (r.late && !isDup ? ' · read ' + r.ageDays + ' days later +' + M.LATE_BONUS : '') + (r.guessed && !isDup ? ' · name hard to read, taken from the rows around it' : '');
+      meta.textContent = (isDup ? (r.repeat ? 'Same exam appears earlier in these photos · ' : r.maybeDup ? 'Probably already logged (nothing on this row to check) · ' : 'Already logged ' + (['Today','Yesterday'].includes(prettyDay(have.get(r.id))) ? prettyDay(have.get(r.id)).toLowerCase() : 'on ' + prettyDay(have.get(r.id))) + ' · ') : (r.key && r.key!=='learned' ? labelFor(r.key)+' · ' : r.key==='learned' ? 'Your earlier choice · ' : '')) + (r.accession || (r.signed ? 'signed ' + clockText(Number(r.signed.split(' ')[1])) : 'no accession read')) + (r.late && !isDup ? ' · read ' + r.ageDays + ' days later' + (lateOk(r) ? ' +' + M.LATE_BONUS : oldXrayAsk(r) ? ' (+' + M.LATE_BONUS + ' if on the hospital system)' : '') : '') + (r.guessed && !isDup ? ' · name hard to read, taken from the rows around it' : '');
       t.append(ex, meta);
       if(r.ask && !isDup){ const why = document.createElement('div'); why.className = 'why'; why.textContent = r.ask; t.append(why); }
       if(r.choice && !isDup){ const why = document.createElement('div'); why.className = 'why'; why.textContent = r.choiceMsg; t.append(why); }
       else if(r.linked && !isDup){ const why = document.createElement('div'); why.className = 'why'; why.style.color = 'var(--teal)'; why.textContent = r.key === 'cta_linked_pair' ? 'Linked exam (blue box): CTA Chest + CTA Abd/Pelv, paid as a TAVR' : r.key === 'cta_linked_part' ? 'Linked exam (blue box): paid with its pair above' : 'Linked exam (blue box)'; t.append(why); }
-      if(r.lateAsk && !isDup){
+      if(r.lateAsk && !isDup && lateKind(r) !== false){
         const why = document.createElement('div'); why.className = 'why'; why.textContent = r.lateAsk.msg; t.append(why);
         const ls = document.createElement('select'); ls.className = 'ptsel'; ls.style.marginTop = '6px';
         ls.setAttribute('aria-label', 'Was ' + r.exam + ' read late?');
@@ -1535,9 +1572,9 @@ function showReview(found, dates, photos){
       if(isDup){ x.textContent = '+'; x.setAttribute('aria-label','Count it anyway'); x.title = 'Count it anyway'; x.onclick = () => { r.force = true; draw(); }; }
       else { x.textContent = '×'; x.setAttribute('aria-label','Leave out'); x.onclick = () => { rows.splice(rows.indexOf(r),1); draw(); }; }
       el.append(t, sel, x); list.append(el);
-      if(!isDup && !r.skip){ if(r.points==null || r.late==null){ open++; el.classList.add('need'); } else { n++; pts += r.points + (r.late ? M.LATE_BONUS : 0); } }
+      if(!isDup && !r.skip){ if(r.points==null || (r.late==null && lateKind(r) !== false)){ open++; el.classList.add('need'); } else { n++; pts += r.points + (lateOk(r) ? M.LATE_BONUS : 0); } }
     });
-    askNote.hidden = !rows.some(r => r.ask || (r.lateAsk && r.late == null));
+    askNote.hidden = !rows.some(r => r.ask || (r.lateAsk && r.late == null && lateKind(r) !== false));
     askNote.textContent = open ? open + (open===1?' exam needs':' exams need') + ' a pick. Pick points (or Skip), and say whether exams with an unclear date were read late. For exams not on your chart, your choice is remembered for that exam name.' : 'Your picks for exams not on the chart will be remembered for next time.';
     const kept = rows.filter(r => r.otherDate && !dayPicked && !dupOf(r, have)).length;
     const moved = {}; rows.forEach(r => { const d = dayFor(r); if(!dupOf(r, have) && d !== revDate.value) moved[d] = (moved[d]||0) + 1; });
@@ -1558,9 +1595,9 @@ function showReview(found, dates, photos){
       return;
     }
     const have = existingKeys(); markUnmatched(); const perDay = {};
-    let n = 0, pts = 0, newSpine = 0, spineDay = null;
+    let n = 0, pts = 0, newSpine = 0, spineDay = null; const oldX = [];
     rows.forEach(r => {
-      if(dupOf(r, have) || r.skip || r.points==null || r.late==null) return;
+      if(dupOf(r, have) || r.skip || r.points==null || (r.late==null && lateKind(r) !== false)) return;
       if(r.ask && r.remember) state.learned[r.norm] = r.points;
       const entry = { exam: r.exam, accession: r.accession, akey: r.akey, key: r.key || 'learned', points: r.points, source: 'scan', at: Date.now() };
       if(r.signed) entry.signed = r.signed;
@@ -1568,10 +1605,12 @@ function showReview(found, dates, photos){
       const d = dayFor(r) || current;
       (state.days[d] = state.days[d] || []).push(entry); perDay[d] = (perDay[d]||0) + 1;
       n++; pts += entryPts(entry); if(isSpineCt(entry)){ newSpine++; spineDay = d; }
+      if(oldXrayAsk(entry)) oldX.push(entry);
     });
     let day = revDate.value; { let best = 0; for(const d in perDay) if(perDay[d] > best){ best = perDay[d]; day = d; } }
     save(); current = day; closeSheet(); render();
-    if(newSpine) askHardware(spineDay, n, pts);
+    if(oldX.length) askOldXrays(oldX, n, pts, newSpine ? () => askHardware(spineDay, n, pts) : null);
+    else if(newSpine) askHardware(spineDay, n, pts);
     else {
       const ds = Object.keys(perDay).sort();
       toast('Added ' + n + (n===1?' exam':' exams') + ' · ' + pts + ' pts' + (ds.length > 1 ? ' (' + ds.map(d => perDay[d] + ' to ' + prettyDay(d)).join(', ') + ')' : ''));
@@ -1610,7 +1649,7 @@ const csvCell = (v) => { const s = String(v==null?'':v); return /[",\n]/.test(s)
 function toCsv(days){
   const out = [['date','accession','exam','category','points','source'].join(',')];
   days.forEach(d => {
-    dayRows(d).forEach(r => out.push([d, r.accession, r.exam, labelFor(r.key) + (r.late ? ' + late' : ''), entryPts(r), r.source].map(csvCell).join(',')));
+    dayRows(d).forEach(r => out.push([d, r.accession, r.exam, labelFor(r.key) + (lateOk(r) ? ' + late' : ''), entryPts(r), r.source].map(csvCell).join(',')));
     if(hardwareOn(d)) out.push([d, '', 'Spine CT hardware x' + hardwareOn(d), 'Hardware', hardwareOn(d) * M.HARDWARE_BONUS, 'manual'].map(csvCell).join(','));
   });
   return out.join('\n') + '\n';
@@ -1649,7 +1688,7 @@ function checkerReport(d){
     if(money.off) lines.push('Day off: ' + money.paid + ' pts at $' + S.OFF_RATE + ' = $' + restDollars);
     else lines.push('Bonus: ' + money.paid + ' pts over target at $' + S.BONUS_PER_POINT + (money.sos ? ' + ' + money.sos + ' SOS pts at $' + S.OFF_RATE : '') + ' = $' + restDollars + (money.past ? ' · ' + money.past + ' pts over the cap of ' + money.cap + ', not paid' : ''));
   }
-  const late = shiftRows(d).filter(r => r.late && !officeKind(r)).length;
+  const late = shiftRows(d).filter(r => lateOk(r) && !officeKind(r)).length;
   const sosT = sosTimes(d).map(x => clockOf(x.s) + '–' + (x.e ? clockOf(x.e) : 'now')).join(', ');
   const offT = officeTimes(d).map(x => clockOf(x.s) + '–' + (x.e ? clockOf(x.e) : 'now')).join(', ');
   if(money && (money.officeXray || money.officeUs)) lines.push('Office PF / US (' + offT + '): ' + money.officeXray + ' X-rays at $' + S.OFFICE_XRAY + ' = $' + money.officeXray * S.OFFICE_XRAY + ' · ' + money.officeUs + ' US pts at $' + S.OFFICE_US_RATE + ' = $' + money.officeUs * S.OFFICE_US_RATE + ' (no late point) · day total $' + money.dollars);
@@ -1669,12 +1708,12 @@ function checkerReport(d){
   lines.push('Each exam (time signed · category · points):');
   rows.forEach(r => {
     const t = r.signed ? (r.signed.split(' ')[0] !== d ? prettyDay(r.signed.split(' ')[0]).slice(0, 3) + ' ' : '') + clockText(Number(r.signed.split(' ')[1])) : 'time not read';
-    lines.push('  ' + t + ' · ' + cat(r) + ' · ' + entryPts(r) + (r.late && !officeKind(r) ? ' (incl. late +' + M.LATE_BONUS + ')' : '') + (r.source === 'manual' ? ' · added by hand' : '') + (officeKind(r) && !tg ? ' · office ' + (officeKind(r) === 'xray' ? '$' + S.OFFICE_XRAY : 'US') : isHelper(d, r.signed) ? ' · helper' : isSos(d, r.signed) ? ' · SOS' : ''));
+    lines.push('  ' + t + ' · ' + cat(r) + ' · ' + entryPts(r) + (lateOk(r) && !officeKind(r) ? ' (incl. late +' + M.LATE_BONUS + ')' : '') + (r.source === 'manual' ? ' · added by hand' : '') + (officeKind(r) && !tg ? ' · office ' + (officeKind(r) === 'xray' ? '$' + S.OFFICE_XRAY : 'US') : isHelper(d, r.signed) ? ' · helper' : isSos(d, r.signed) ? ' · SOS' : ''));
   });
   if(vradRows(d).length) lines.push('', 'VRAD work this day (' + vradRows(d).length + ' exams) is sent separately, to the VRAD tabs.');
   lines.push('');
   lines.push('No patient names or accession numbers are included. Sent from DIG Ledger.');
-  const csv = [['date','reader','time_signed','category','points','late','source','sos','helper','office'].join(',')].concat(rows.map(r => [d, who, r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', cat(r), entryPts(r), r.late && !officeKind(r) ? 'yes' : '', r.source || '', isSos(d, r.signed) && !isHelper(d, r.signed) ? 'yes' : '', isHelper(d, r.signed) ? 'yes' : '', !tg && officeKind(r) ? officeKind(r) : ''].map(csvCell).join(',')));
+  const csv = [['date','reader','time_signed','category','points','late','source','sos','helper','office'].join(',')].concat(rows.map(r => [d, who, r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', cat(r), entryPts(r), lateOk(r) && !officeKind(r) ? 'yes' : '', r.source || '', isSos(d, r.signed) && !isHelper(d, r.signed) ? 'yes' : '', isHelper(d, r.signed) ? 'yes' : '', !tg && officeKind(r) ? officeKind(r) : ''].map(csvCell).join(',')));
   if(hardwareOn(d)) csv.push([d, who, '', 'Spine CT hardware x' + hardwareOn(d), hardwareOn(d) * M.HARDWARE_BONUS, '', 'manual'].map(csvCell).join(','));
   // The same day, as data for Lisa's Google Sheet.
   const payload = { who, day: d, summary: { shift: shifts, target: tg ? tg.target : null, exams: shiftRows(d).length, points: total,
@@ -1682,7 +1721,7 @@ function checkerReport(d){
       dollars: money ? money.dollars : 0, late, hardware: hardwareOn(d), sosPts: money ? money.sos || 0 : 0, sosTimes: sosT, helperPts: money ? money.helper || 0 : 0,
       officeXrays: money ? money.officeXray || 0 : 0, officeUsPts: money ? money.officeUs || 0 : 0, officeTimes: offT,
       onsite: dayExtras(d).onsite, drive: dayExtras(d).drive, shiftDiff: dayExtras(d).diff },
-    rows: rows.map(r => ({ time: r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', category: cat(r), points: entryPts(r), late: !!r.late && !officeKind(r), source: r.source || '', sos: isSos(d, r.signed), helper: isHelper(d, r.signed), office: !tg && officeKind(r) ? officeKind(r) : '' })) };
+    rows: rows.map(r => ({ time: r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', category: cat(r), points: entryPts(r), late: lateOk(r) && !officeKind(r), source: r.source || '', sos: isSos(d, r.signed), helper: isHelper(d, r.signed), office: !tg && officeKind(r) ? officeKind(r) : '' })) };
   if(hardwareOn(d)) payload.rows.push({ time: '', category: 'Spine CT hardware x' + hardwareOn(d), points: hardwareOn(d) * M.HARDWARE_BONUS, late: false, source: 'manual' });
   // Subject: "Ware Dec 18, 2026 1-9 211 points" (the shift as the schedule names it, without "SHIFT").
   const shortShift = shiftsOn(d).map(x => String(x).replace(/^SHIFT\s+/i, '')).join(', ');
@@ -1730,13 +1769,13 @@ function vradReport(d){
   const lines = ['DIG VRAD: ' + who + ', ' + prettyDay(d) + ' (' + d + ')', ''];
   pay.forEach(b => lines.push(b.o.label + (times(b.o.k0) ? ' (' + times(b.o.k0) + ')' : '') + ': ' + vradWhat(b) + ' = $' + b.dollars));
   lines.push('VRAD total: $' + tot, '', 'Each exam (time signed · option · category · points · pay):');
-  rows.forEach(r => lines.push('  ' + time(r) + ' · ' + vradBasket(r).label + ' · ' + cat(r) + ' · ' + entryPts(r) + (r.late && !vradFlat(r) ? ' (incl. late +' + M.LATE_BONUS + ')' : '') + ' · $' + vradDollars(r)));
+  rows.forEach(r => lines.push('  ' + time(r) + ' · ' + vradBasket(r).label + ' · ' + cat(r) + ' · ' + entryPts(r) + (lateOk(r) && !vradFlat(r) ? ' (incl. late +' + M.LATE_BONUS + ')' : '') + ' · $' + vradDollars(r)));
   lines.push('', 'No patient names or accession numbers are included. Sent from DIG Ledger.');
   const csv = [['date','reader','option','time_signed','category','points','late','pay','source'].join(',')].concat(rows.map(r =>
-    [d, who, vradBasket(r).label, r.signed ? time(r) : '', cat(r), entryPts(r), r.late && !vradFlat(r) ? 'yes' : '', vradDollars(r), r.source || ''].map(csvCell).join(',')));
+    [d, who, vradBasket(r).label, r.signed ? time(r) : '', cat(r), entryPts(r), lateOk(r) && !vradFlat(r) ? 'yes' : '', vradDollars(r), r.source || ''].map(csvCell).join(',')));
   const payload = { who, vday: d, vrad: true,
     options: pay.map(b => ({ option: b.o.label, times: times(b.o.k0), exams: b.n, points: b.pts, rate: b.o.rate, per: b.o.each || 'point', dollars: b.dollars })),
-    rows: rows.map(r => ({ time: r.signed ? time(r) : '', option: vradBasket(r).label, category: cat(r), points: entryPts(r), late: !!r.late && !vradFlat(r), dollars: vradDollars(r), source: r.source || '' })) };
+    rows: rows.map(r => ({ time: r.signed ? time(r) : '', option: vradBasket(r).label, category: cat(r), points: entryPts(r), late: lateOk(r) && !vradFlat(r), dollars: vradDollars(r), source: r.source || '' })) };
   return { subject: who + ' ' + mailDay(d) + ' VRAD $' + tot, text: lines.join('\n'), csv: csv.join('\n') + '\n', who, payload };
 }
 async function sendToVradSheet(payload){
