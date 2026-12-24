@@ -710,7 +710,13 @@
         oneDate = !listDate;
       } else signedDate = listDate;
       const ageDays = examDate && signedDate && examDate !== '?' && signedDate !== '?' ? daysBetween(examDate, signedDate) : null;
-      rows.push({ noAcc, unreadable, partial, oneDate, exam, accession: noAcc ? '' : cleanAccession(acc[0]), examDate, signedDate, signedTime, ageDays, addendum, correction, halfTime });
+      // When the exam was done (the earlier of the row's two date-times), and its priority, written
+      // under the exam name beside that time ("Stat", "Routine" or "Normal").
+      const examTime = stamps.length > 1 && stamps[0].t != null ? stamps[0].t : null;
+      const below = lines[i + 2] && !ACCESSION.test(lines[i + 2].toUpperCase()) ? lines[i + 2] : '';
+      const pm = /\b(Stat|Slat|Stal|5tat|Rout(?:ine|ing|ne|hes?|h|e)|Norma[l1I]?)\b/i.exec(around + '  ' + below);
+      const priority = pm ? (/^r/i.test(pm[1]) ? 'Routine' : /^n/i.test(pm[1]) ? 'Normal' : 'Stat') : null;
+      rows.push({ noAcc, unreadable, partial, oneDate, exam, accession: noAcc ? '' : cleanAccession(acc[0]), examDate, examTime, priority, signedDate, signedTime, ageDays, addendum, correction, halfTime });
     }
     // The list is newest first, so the rows around a row bound its signed time. A time read without
     // its am/pm takes the one that fits between them; a time not read at all, between two rows

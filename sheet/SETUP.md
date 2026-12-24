@@ -135,3 +135,46 @@ so nobody ends up on the same shift.
   schedule export still shows both days as they were. Once a new export has the trade (or shows
   something else), the export is used.
 - To cancel a trade by hand, type `Undone` in its Status cell, then run DIG Ledger → Build pay tabs.
+
+## Pace review (flag only)
+
+The **Pace review** tab lists shifts where work may have been held back for VRAD. Nothing on it
+changes pay. A day is listed when all three are true:
+
+1. The radiologist's **usual pace** that day was at least 10 points an hour. That's the shift
+   minus its first and last hour, with breaks longer than 45 minutes left out.
+2. The **last hour** of the shift was under half of that pace.
+3. Within **90 minutes after the shift**, they read at least 20 VRAD points (ER/INPT, Back Up or
+   Free Rad) at least 25% faster than their usual pace.
+
+"Short by" is how many points the last hour fell below their usual pace. Shift hours come from the
+Schedule tab, trades included. A day is checked each time it's sent, and the last 45 days are
+re-checked on DIG Ledger → Build pay tabs.
+
+Type in the **Note** column (e.g. "procedure at 8 pm", "discussed"). A row with a note stays even if
+the day stops being flagged; it then shows "No longer flagged". The thresholds are at the top of
+the pace review section in Code.gs (`PACE`).
+
+A flag is a reason to look, not proof. The app sees only the exams each person signed, not what
+was waiting on the worklist, so a slow last hour can have a good reason.
+
+## Reading order (weekends and holidays, flag only)
+
+On Saturdays, Sundays and holidays everyone reads the ER and inpatient list, and stats should be read
+oldest first. The app reads each exam's done time and priority (Stat, Normal, Routine) from the
+photos, and the Exams tab keeps them (Done and Priority columns). The **Reading order** tab then
+shows, per radiologist per weekend or holiday day:
+
+- **Stat reads**, and **In order %**: the share of their stats signed while at most one older stat
+  was still waiting.
+- **Older stats left waiting (avg)**: for each stat they signed, how many older stats were still on
+  the list then (signed later by anyone). Reading oldest first keeps this near 0.
+- **Newer than oldest waiting (avg min)**: how much newer their stats were than the oldest one left.
+- **Stat wait (median min)**: done to signed.
+- **Flag** "Reads newer stats first": at least 10 stats, an average of 2+ older stats left waiting,
+  and an in-order % at least 20 points below everyone else reading that day.
+
+Only stats count: routine inpatient times aren't reliable, since the clock can start hours before
+the scan. It's only as complete as the group's sends: exams read by someone who doesn't send aren't seen.
+Days are checked when sent and re-checked on Build pay tabs (last 45 days). Notes typed in the Note
+column are kept. The thresholds are `ORDER` in Code.gs. Nothing here changes pay.
