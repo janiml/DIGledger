@@ -157,3 +157,24 @@ the pace review section in Code.gs (`PACE`).
 
 A flag is a reason to look, not proof. The app sees only the exams each person signed, not what
 was waiting on the worklist, so a slow last hour can have a good reason.
+
+## Reading order (weekends and holidays, flag only)
+
+On Saturdays, Sundays and holidays everyone reads the ER and inpatient list, and stats should be read
+oldest first. The app reads each exam's done time and priority (Stat, Normal, Routine) from the
+photos, and the Exams tab keeps them (Done and Priority columns). The **Reading order** tab then
+shows, per radiologist per weekend or holiday day:
+
+- **Stat reads**, and **In order %**: the share of their stats signed while at most one older stat
+  was still waiting.
+- **Older stats left waiting (avg)**: for each stat they signed, how many older stats were still on
+  the list then (signed later by anyone). Reading oldest first keeps this near 0.
+- **Newer than oldest waiting (avg min)**: how much newer their stats were than the oldest one left.
+- **Stat wait (median min)**: done to signed.
+- **Routine inpatient reads** and their median wait: the hard, older studies that tend to wait.
+- **Flag** "Reads newer stats first": at least 10 stats, an average of 2+ older stats left waiting,
+  and an in-order % at least 20 points below everyone else reading that day.
+
+It's only as complete as the group's sends: exams read by someone who doesn't send aren't seen.
+Days are checked when sent and re-checked on Build pay tabs (last 45 days). Notes typed in the Note
+column are kept. The thresholds are `ORDER` in Code.gs. Nothing here changes pay.

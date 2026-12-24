@@ -1438,7 +1438,8 @@ function showReview(found, dates, photos){
     if(!noLate && doubt && (doubt.readAge >= M.LATE_DAYS) !== late){ lateAsk = { msg: doubtTxt + 'Counted as done the day it was read (not late). Change it if it really was read late.', readAge: doubt.readAge, fixedAge: f.ageDays }; late = false; }
     let day = S.creditDay(f.signedDate, f.signedTime, state.schedule && state.schedule.name ? myDays() : null, state.targets);
     if(day && day > today()) day = today();   // never credit a day that hasn't happened
-    rows.push({ signed, id, repeat, force: false, photo: f.photo, linked: !!f.linked, choice, choiceMsg, day, signedDate: f.signedDate, exam: f.exam, accession: f.accession, akey: k, key, points, ask: c.ask || null, norm, remember: !(f.unreadable || f.partial || f.guessed), guessed: !!f.guessed, late, lateAsk, ageDays: f.ageDays });
+    rows.push({ signed, id, repeat, force: false, photo: f.photo, linked: !!f.linked, choice, choiceMsg, day, signedDate: f.signedDate, exam: f.exam, accession: f.accession, akey: k, key, points, ask: c.ask || null, norm, remember: !(f.unreadable || f.partial || f.guessed), guessed: !!f.guessed, late, lateAsk, ageDays: f.ageDays,
+      done: f.examDate && /^\d{4}-/.test(f.examDate) && f.examTime != null && !f.examGuess ? f.examDate + ' ' + f.examTime : null, prio: f.priority || null });
   }
 
   // Linked CTAs: if both halves of a pair show on the list (signed within 10 minutes of each
@@ -1601,6 +1602,8 @@ function showReview(found, dates, photos){
       if(r.ask && r.remember) state.learned[r.norm] = r.points;
       const entry = { exam: r.exam, accession: r.accession, akey: r.akey, key: r.key || 'learned', points: r.points, source: 'scan', at: Date.now() };
       if(r.signed) entry.signed = r.signed;
+      if(r.done) entry.done = r.done;
+      if(r.prio) entry.prio = r.prio;
       if(r.late){ entry.late = true; entry.ageDays = r.ageDays; }
       const d = dayFor(r) || current;
       (state.days[d] = state.days[d] || []).push(entry); perDay[d] = (perDay[d]||0) + 1;
@@ -1721,7 +1724,10 @@ function checkerReport(d){
       dollars: money ? money.dollars : 0, late, hardware: hardwareOn(d), sosPts: money ? money.sos || 0 : 0, sosTimes: sosT, helperPts: money ? money.helper || 0 : 0,
       officeXrays: money ? money.officeXray || 0 : 0, officeUsPts: money ? money.officeUs || 0 : 0, officeTimes: offT,
       onsite: dayExtras(d).onsite, drive: dayExtras(d).drive, shiftDiff: dayExtras(d).diff },
-    rows: rows.map(r => ({ time: r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', category: cat(r), points: entryPts(r), late: lateOk(r) && !officeKind(r), source: r.source || '', sos: isSos(d, r.signed), helper: isHelper(d, r.signed), office: !tg && officeKind(r) ? officeKind(r) : '' })) };
+    rows: rows.map(r => ({ time: r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', category: cat(r), points: entryPts(r), late: lateOk(r) && !officeKind(r), source: r.source || '', sos: isSos(d, r.signed), helper: isHelper(d, r.signed), office: !tg && officeKind(r) ? officeKind(r) : '',
+      // When the exam was done and its priority, for the sheet's weekend reading-order check. Left out
+      // when not known, so days sent before this was kept don't read as changed.
+      ...(r.done ? { done: r.done.split(' ')[0] + ' ' + clockText(Number(r.done.split(' ')[1])) } : {}), ...(r.prio ? { priority: r.prio } : {}) })) };
   if(hardwareOn(d)) payload.rows.push({ time: '', category: 'Spine CT hardware x' + hardwareOn(d), points: hardwareOn(d) * M.HARDWARE_BONUS, late: false, source: 'manual' });
   // Subject: "Ware Dec 18, 2026 1-9 211 points" (the shift as the schedule names it, without "SHIFT").
   const shortShift = shiftsOn(d).map(x => String(x).replace(/^SHIFT\s+/i, '')).join(', ');
