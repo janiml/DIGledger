@@ -65,7 +65,7 @@
     mr_orbits_face_neck_wwo: [7, 'MR Orbits/Face/Neck W/ and W/O'],
     mr_brain_wc: [5, 'MR Brain W/ contrast only'],
     fluoro_physician: [5, 'Fluoro by physician (incl. read)'],
-    nm_special: [5, 'NM Octreoscan / Renal Lasix / Gallium'],
+    nm_special: [5, 'NM Octreoscan / Renal flow / Renal Lasix / Gallium'],
     para_thora: [5, 'Paracentesis / Thoracentesis'],
 
     ct_abd_wwo: [7, 'CT Abd W/ and W/O'],
@@ -284,7 +284,7 @@
 
     // Nuclear medicine
     if (has(u, /\bNM\b|NUC\s*MED|SCINT|\bSPECT\b|\bHIDA\b|\bMUGA\b/)) {
-      if (has(u, /OCTREO|LASIX|GALLIUM/)) return { key: 'nm_special' };
+      if (has(u, /OCTREO|LASIX|GALLIUM/) || (has(u, /RENAL/) && has(u, /FL[O0]W/))) return { key: 'nm_special' };
       if (has(u, /LYMPH/)) return { key: 'nm_lympho' };
       if (has(u, /GASTRIC/)) return { key: 'nm_gastric' };
       return { key: 'nm_general' };
