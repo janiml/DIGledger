@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Manish Jani, Doctors Imaging Group, Gainesville, FL. All rights reserved. Not licensed for use, copying or changes without written permission.
 // DIG Ledger offline support.
 // App files are cached on install; the text-reading engine and fonts are cached the first time they load.
-const VERSION = 'dig-ledger-v96';
+const VERSION = 'dig-ledger-v97';
 const APP_FILES = [
   './',
   './index.html',
