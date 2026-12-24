@@ -126,6 +126,9 @@
     u = u.replace(/\b(BRAIN|HEAD|NECK|FACE|ORBITS?|SINUS(?:ES)?|IACS?|PITUITARY|SPINE|CHEST|ABDOMEN|ABD|PELVIS|EXTREMITY|JOINT|KNEE|SHOULDER|HIP|ANKLE|WRIST|ELBOW|VENOGRAM|ANGIOGRAM|LEFT|RIGHT|BILAT|FOOT|FEMUR|TIBIA|FIBULA|HUMERUS|FOREARM|HAND|LEG)(W\s*\/?\s*O|W)(?=[\s\/&+]|$)/g, '$1 $2');
     u = u.replace(/\bW\s*\/?\s*(AND|&|\+)\s*W\s*\/?\s*O\b|\bWITH\s*(AND|&)\s*WITHOUT\b/g, ' WWO ');
     u = u.replace(/\bW{3,}O\b/g, ' WWO ');
+    // A blurry "W WO" at the end of the name: two W-shaped bits, the second cut or smudged ("W W(",
+    // "W WC", "W WE", "WW WO", "V VVWO", "WY W", "W W", or a lone "WW"). No exam name ends that way otherwise.
+    u = u.replace(/\s(?:[WV][WVY]?\s+[WV]{1,3}[O0(CET]?|WW)\s*$/, ' WWO ');
     // "W WO", "W/WO", "W/W/O"
     u = u.replace(/\bW\s*\/?\s*W\s*\/?\s*O\b/g, ' WWO ');
     // Reversed order: "WO W", "WO/W", "W/O & W/", "WITHOUT AND WITH"
