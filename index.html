@@ -1536,13 +1536,25 @@ function showReview(found, dates, photos){
     const saved = [];
     for(const d in state.days) dayRows(d).forEach(e => { const k = e.accession && M.accessionKey(e.accession); if(k) saved.push({ d, k, reg: regionOf(e.exam), signed: e.signed || null }); });
     const sameReg = (a, b) => a.size === b.size && subset(a, b);
+    // Exams saved with a signed time (any accession), and the latest signed time saved per day.
+    const timed = [], latest = {};
+    for(const d in state.days) dayRows(d).forEach(e => { if(!e.signed) return; const [sd, sm] = e.signed.split(' '); if(sm === '' || sm == null) return;
+      timed.push({ d, signed: e.signed, reg: regionOf(e.exam) }); latest[sd] = Math.max(latest[sd] ?? -1, Number(sm)); });
     rows.forEach(r => {
-      r.savedDay = null;
-      if(!r.accession || r.repeat) return;
-      const k = M.accessionKey(r.accession), reg = regionOf(r.exam), sd = r.signed ? r.signed.split(' ')[0] : null;
-      const hit = saved.find(o => sameReg(o.reg, reg) && (o.k === k ||
-        (lookAlikeOff(o.k, k) && sd && o.signed && o.signed.split(' ')[0] === sd && (!r.signed.split(' ')[1] || !o.signed.split(' ')[1] || o.signed === r.signed))));
-      if(hit) r.savedDay = hit.d;
+      r.savedDay = null; r.beforeLast = false;
+      if(r.repeat) return;
+      const reg = regionOf(r.exam), sd = r.signed ? r.signed.split(' ')[0] : null, sm = r.signed ? r.signed.split(' ')[1] : null;
+      if(r.accession){
+        const k = M.accessionKey(r.accession);
+        const hit = saved.find(o => sameReg(o.reg, reg) && (o.k === k ||
+          (lookAlikeOff(o.k, k) && sd && o.signed && o.signed.split(' ')[0] === sd && (!sm || !o.signed.split(' ')[1] || o.signed === r.signed))));
+        if(hit){ r.savedDay = hit.d; return; }
+      }
+      // Same body part signed the very same minute: the same exam, whatever the accession was read as.
+      if(sm && reg.size){ const hit = timed.find(o => o.signed === r.signed && sameReg(o.reg, reg)); if(hit){ r.savedDay = hit.d; return; } }
+      // Signed before the latest exam already saved for that day: probably on the earlier photo.
+      // Only a note, since earlier photos sometimes miss rows.
+      if(sm && latest[sd] != null && Number(sm) < latest[sd]) r.beforeLast = true;
     });
   }
   const dupOf = (r, have) => !r.force && (r.repeat || have.has(r.id) || r.maybeDup || !!r.savedDay);
@@ -1557,7 +1569,7 @@ function showReview(found, dates, photos){
       const t = document.createElement('div'); t.className = 't';
       const ex = document.createElement('div'); ex.className = 'ex'; ex.textContent = r.exam;
       const meta = document.createElement('div'); meta.className = 'meta';
-      meta.textContent = (isDup ? (r.repeat ? 'Same exam appears earlier in these photos · ' : r.maybeDup ? 'Probably already logged (nothing on this row to check) · ' : 'Already logged ' + (['Today','Yesterday'].includes(prettyDay(have.get(r.id) || r.savedDay)) ? prettyDay(have.get(r.id) || r.savedDay).toLowerCase() : 'on ' + prettyDay(have.get(r.id) || r.savedDay)) + ' · ') : (r.key && r.key!=='learned' ? labelFor(r.key)+' · ' : r.key==='learned' ? 'Your earlier choice · ' : '')) + (r.accession || (r.signed ? 'signed ' + clockText(Number(r.signed.split(' ')[1])) : 'no accession read')) + (r.late && !isDup ? ' · read ' + r.ageDays + ' days later' + (lateOk(r) ? ' +' + M.LATE_BONUS : oldXrayAsk(r) ? ' (+' + M.LATE_BONUS + ' if on the hospital system)' : '') : '') + (r.guessed && !isDup ? ' · name hard to read, taken from the rows around it' : '');
+      meta.textContent = (isDup ? (r.repeat ? 'Same exam appears earlier in these photos · ' : r.maybeDup ? 'Probably already logged (nothing on this row to check) · ' : 'Already logged ' + (['Today','Yesterday'].includes(prettyDay(have.get(r.id) || r.savedDay)) ? prettyDay(have.get(r.id) || r.savedDay).toLowerCase() : 'on ' + prettyDay(have.get(r.id) || r.savedDay)) + ' · ') : (r.key && r.key!=='learned' ? labelFor(r.key)+' · ' : r.key==='learned' ? 'Your earlier choice · ' : '')) + (r.accession || (r.signed ? 'signed ' + clockText(Number(r.signed.split(' ')[1])) : 'no accession read')) + (r.late && !isDup ? ' · read ' + r.ageDays + ' days later' + (lateOk(r) ? ' +' + M.LATE_BONUS : oldXrayAsk(r) ? ' (+' + M.LATE_BONUS + ' if on the hospital system)' : '') : '') + (r.guessed && !isDup ? ' · name hard to read, taken from the rows around it' : '') + (r.beforeLast && !dupOf(r, have) ? ' · signed before your last saved exam that day: check it isn\'t already on your list' : '');
       t.append(ex, meta);
       if(r.ask && !isDup){ const why = document.createElement('div'); why.className = 'why'; why.textContent = r.ask; t.append(why); }
       if(r.choice && !isDup){ const why = document.createElement('div'); why.className = 'why'; why.textContent = r.choiceMsg; t.append(why); }
