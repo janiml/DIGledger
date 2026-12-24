@@ -135,3 +135,25 @@ so nobody ends up on the same shift.
   schedule export still shows both days as they were. Once a new export has the trade (or shows
   something else), the export is used.
 - To cancel a trade by hand, type `Undone` in its Status cell, then run DIG Ledger → Build pay tabs.
+
+## Pace review (flag only)
+
+The **Pace review** tab lists shifts where work may have been held back for VRAD. Nothing on it
+changes pay. A day is listed when all three are true:
+
+1. The radiologist's **usual pace** that day was at least 10 points an hour. That's the shift
+   minus its first and last hour, with breaks longer than 45 minutes left out.
+2. The **last hour** of the shift was under half of that pace.
+3. Within **90 minutes after the shift**, they read at least 20 VRAD points (ER/INPT, Back Up or
+   Free Rad) at least 25% faster than their usual pace.
+
+"Short by" is how many points the last hour fell below their usual pace. Shift hours come from the
+Schedule tab, trades included. A day is checked each time it's sent, and the last 45 days are
+re-checked on DIG Ledger → Build pay tabs.
+
+Type in the **Note** column (e.g. "procedure at 8 pm", "discussed"). A row with a note stays even if
+the day stops being flagged; it then shows "No longer flagged". The thresholds are at the top of
+the pace review section in Code.gs (`PACE`).
+
+A flag is a reason to look, not proof. The app sees only the exams each person signed, not what
+was waiting on the worklist, so a slow last hour can have a good reason.

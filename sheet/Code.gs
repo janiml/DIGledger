@@ -64,6 +64,7 @@ function doPost(e) {
       const ss = SpreadsheetApp.getActiveSpreadsheet();
       (data.vrad ? saveVrad : save)(ss, who, day, data);
       payTabs(ss, day, [who]);
+      try { paceReview(ss, { who: who, day: day }); } catch (e) {}
     } finally { lock.releaseLock(); }
     return reply({ ok: true });
   } catch (err) {
@@ -176,7 +177,7 @@ function dropDay(sh, day, col, val) {
 
 // Older scripts kept each radiologist's exams on a tab of their own ("Ware", "VRAD Ware"). Move
 // those rows into the shared Exams and VRAD Exams tabs, with the name, and remove the old tabs.
-const KNOWN_TABS = ['Schedule', 'Days', 'VRAD Days', 'Months', 'VRAD Months', 'Pay Rates', 'Helpers', 'Exams', 'VRAD Exams', 'Swaps'];
+const KNOWN_TABS = ['Schedule', 'Days', 'VRAD Days', 'Months', 'VRAD Months', 'Pay Rates', 'Helpers', 'Exams', 'VRAD Exams', 'Swaps', 'Pace review'];
 function combineExamTabs(ss) {
   ss.getSheets().forEach(sh => {
     const name = sh.getName();
@@ -386,7 +387,7 @@ function tidyTabs(ss) {
     if (m && MONTHS.indexOf(m[1]) >= 0) months[n.slice(k.length)] = Number(m[2]) * 12 + MONTHS.indexOf(m[1]); }));
   const order = [];
   Object.keys(months).sort((a, b) => months[b] - months[a]).forEach(m => KINDS.forEach(k => { if (all.indexOf(k + m) >= 0) order.push(k + m); }));
-  ['Pay Rates', 'Days', 'Exams', 'VRAD Days', 'VRAD Exams', 'Months', 'VRAD Months', 'Schedule', 'Swaps', 'Helpers'].forEach(n => { if (all.indexOf(n) >= 0) order.push(n); });
+  ['Pay Rates', 'Days', 'Exams', 'VRAD Days', 'VRAD Exams', 'Months', 'VRAD Months', 'Schedule', 'Swaps', 'Helpers', 'Pace review'].forEach(n => { if (all.indexOf(n) >= 0) order.push(n); });
   all.forEach(n => { if (order.indexOf(n) < 0) order.push(n); });
   order.forEach((n, i) => { const sh = ss.getSheetByName(n); ss.setActiveSheet(sh); ss.moveActiveSheet(i + 1); });
   Object.keys(months).forEach(m => { const c = TAB_COLORS[months[m] % TAB_COLORS.length]; KINDS.forEach(k => { const sh = ss.getSheetByName(k + m); if (sh) sh.setTabColor(c); }); });
@@ -644,6 +645,82 @@ function applySwaps(ss, by) {
   });
 }
 
+// ---------- pace review (flag only) ----------
+// Flags a shift whose last hour was much slower than the radiologist's own pace that day, followed
+// right after the shift by fast VRAD reading (ER/INPT, Back Up, Free Rad): work held back to read later
+// at the VRAD rate. Nothing here changes pay: the Pace review tab is a list to look at.
+const PACE = {
+  minPace: 10,       // pts/hr: below this usual pace, don't judge
+  lastHourBelow: 0.5, // flag when the last hour is under this share of the usual pace
+  vradWithin: 1.5,   // hours after the shift end to look for VRAD
+  minVrad: 20,       // VRAD points in that window
+  vradFaster: 1.25,  // and VRAD at least this much faster than the usual pace
+  gapMin: 45,        // a gap longer than this (minutes) is a break, left out of the usual pace
+};
+const PACE_HEAD = ['Date', 'Radiologist', 'Shift', 'Usual pace (pts/hr)', 'Last hour (pts)', 'Short by (pts)', 'VRAD after shift (pts)', 'VRAD pace (pts/hr)', 'Flagged', 'Note'];
+const PACE_OFF = /^(FREE|OFF|REMOTE|IN OFFICE)$|\(OFF\)|^WEG\b|^PA\b|^(BACKUP CALL|2ND BACKUP|CANCER CONF|MEETING)/;
+// Hours of a shift name, like the app's shiftHours: "SHIFT 1-9" 13-21, "WE 4-1" 16-25, "INV 7:30-4:30" 7.5-16.5.
+function paceHours(a) {
+  const u = String(a || '').toUpperCase(), m = u.match(/(\d{1,2})(?::(\d{2}))?\s*-\s*(\d{1,2})(?::(\d{2}))?/);
+  if (!m) return { start: 8, end: 17 };
+  let st = Number(m[1]) + (m[2] ? Number(m[2]) / 60 : 0); const e0 = Number(m[3]) + (m[4] ? Number(m[4]) / 60 : 0);
+  if (/MIDNIGHT|NIGHT|NOC/.test(u)) { if (st < 12) st += 12; } else if (st >= 1 && st < 6) st += 12;
+  let e = e0; while (e <= st) e += 12;
+  return { start: st, end: e };
+}
+// "6:05 pm" -> hours after the day's midnight; before 6 am counts as the night after (the app does the same).
+function paceTime(t) {
+  const m = /^(\d{1,2}):(\d{2})\s*([ap])m$/i.exec(String(t || '').trim()); if (!m) return null;
+  let h = Number(m[1]) % 12 + (m[3].toLowerCase() === 'p' ? 12 : 0) + Number(m[2]) / 60;
+  return h < 6 ? h + 24 : h;
+}
+// only: { who, day } to check one radiologist's day (and the day before); otherwise the last 45 days.
+function paceReview(ss, only) {
+  const since = iso(new Date(Date.now() - 45 * 86400000));
+  const want = (d, w) => only ? w === only.who && (d === only.day || d === iso(new Date(new Date(only.day + 'T12:00:00').getTime() - 86400000))) : d >= since;
+  const read = (name, cols) => { const sh = ss.getSheetByName(name); return sh && sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, cols).getDisplayValues() : []; };
+  const shifts = {}; read('Schedule', 3).forEach(r => { if (want(r[0], r[1])) shifts[r[0] + '\t' + r[1]] = r[2]; });
+  const ex = {}; read('Exams', 5).forEach(r => { if (!want(r[0], r[1])) return; const t = paceTime(r[2]); if (t == null) return;
+    (ex[r[0] + '\t' + r[1]] = ex[r[0] + '\t' + r[1]] || []).push([t, Number(r[4]) || 0]); });
+  // VRAD Exams: Date, Radiologist, Time signed, Option, Category, Points.
+  const vr = {}; read('VRAD Exams', 6).forEach(r => { if (!want(r[0], r[1]) || !/ER|INPT|BACK|FREE/i.test(r[3])) return; const t = paceTime(r[2]); if (t == null) return;
+    (vr[r[0] + '\t' + r[1]] = vr[r[0] + '\t' + r[1]] || []).push([t, Number(r[5]) || 0]); });
+  const found = {};
+  Object.keys(ex).forEach(k => {
+    const list = (shifts[k] || '').split(', ').filter(a => a && !PACE_OFF.test(a.toUpperCase()));
+    if (!list.length) return;
+    const h = list.map(paceHours).reduce((b, x) => !b || x.end > b.end ? x : b, null);
+    if (h.end - h.start < 4) return;
+    const rows = ex[k].sort((a, b) => a[0] - b[0]);
+    // Usual pace: the shift minus its first and last hour, leaving out breaks.
+    const lo = h.start + 1, hi = h.end - 1, mid = rows.filter(x => x[0] >= lo && x[0] < hi);
+    let hrs = hi - lo; for (let i = 1; i < mid.length; i++) { const g = (mid[i][0] - mid[i - 1][0]) * 60; if (g > PACE.gapMin) hrs -= (g - 30) / 60; }
+    if (hrs < 2) return;
+    const pace = mid.reduce((t, x) => t + x[1], 0) / hrs;
+    if (pace < PACE.minPace) return;
+    const last = rows.filter(x => x[0] >= h.end - 1 && x[0] <= h.end).reduce((t, x) => t + x[1], 0);
+    const after = (vr[k] || []).filter(x => x[0] >= h.end - 0.25 && x[0] <= h.end + PACE.vradWithin).sort((a, b) => a[0] - b[0]);
+    const vPts = after.reduce((t, x) => t + x[1], 0);
+    const vHrs = after.length ? Math.max(0.5, after[after.length - 1][0] - after[0][0]) : 0;
+    const vPace = vHrs ? vPts / vHrs : 0;
+    if (last < pace * PACE.lastHourBelow && vPts >= PACE.minVrad && vPace >= pace * PACE.vradFaster)
+      found[k] = [k.split('\t')[0], k.split('\t')[1], list.join(', '), Math.round(pace), last, Math.round(pace - last), vPts, Math.round(vPace)];
+  });
+  // Keep notes typed on the tab; a row no longer flagged goes, unless it has a note.
+  const sh = tab(ss, 'Pace review', PACE_HEAD); sh.getRange('A:A').setNumberFormat('@');
+  const old = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, PACE_HEAD.length).getDisplayValues() : [];
+  const out = [], now = new Date();
+  old.forEach(r => { const k = r[0] + '\t' + r[1];
+    if (!want(r[0], r[1])) { out.push(r); return; }
+    if (found[k]) { out.push(found[k].concat([r[8] || now, r[9]])); delete found[k]; }
+    else if (r[9]) out.push(r.slice(0, 8).concat(['No longer flagged', r[9]])); });
+  Object.keys(found).forEach(k => out.push(found[k].concat([now, ''])));
+  out.sort((a, b) => a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : String(a[1]).localeCompare(String(b[1])));
+  if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, PACE_HEAD.length).clearContent();
+  if (out.length) sh.getRange(2, 1, out.length, PACE_HEAD.length).setValues(out);
+  sh.getRange('I:I').setNumberFormat('m/d h:mm am/pm'); sh.setFrozenRows(1);
+}
+
 // Radiologists with on-site, drive or shift diff pay in a pay period, up to today.
 function scheduledNames(ss, p) {
   const sh = ss.getSheetByName('Schedule'); if (!sh || sh.getLastRow() < 2) return [];
@@ -665,6 +742,7 @@ function backfillExtras(ss) {
 function buildPayTabs() {
   const ss = SpreadsheetApp.getActiveSpreadsheet(), seen = {};
   combineExamTabs(ss); backfillExtras(ss); loadSchedule(ss, true); loadHelpers(ss, true);
+  try { paceReview(ss); } catch (e) {}
   ['Days', 'VRAD Days'].forEach(t => {
     const sh = ss.getSheetByName(t); if (!sh || sh.getLastRow() < 2) return;
     sh.getRange(2, 1, sh.getLastRow() - 1, 3).getDisplayValues().forEach(r => {
