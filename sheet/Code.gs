@@ -726,10 +726,10 @@ function paceReview(ss, only) {
 // On Saturdays, Sundays and holidays everyone reads the ER and inpatient list. Stats should be read
 // oldest first. For each stat a radiologist signed, count the older stats that were still waiting at
 // that moment (signed later by anyone): reading oldest first leaves almost none behind, picking the
-// newer, easier ones leaves many. Inpatient routine ("Normal") reads are counted too, since they
-// tend to wait. Nothing here changes pay.
+// newer, easier ones leaves many. Only stats count: routine inpatient times aren't reliable (the
+// clock can start hours before the scan). Nothing here changes pay.
 const ORDER = { minStats: 10, passedOk: 1, flagPassed: 2, flagBelow: 20, maxWaitHrs: 12 };
-const ORDER_HEAD = ['Date', 'Radiologist', 'Shift', 'Stat reads', 'In order %', 'Older stats left waiting (avg)', 'Newer than oldest waiting (avg min)', 'Stat wait (median min)', 'Routine inpatient reads', 'Routine wait (median min)', 'Flag', 'Note'];
+const ORDER_HEAD = ['Date', 'Radiologist', 'Shift', 'Stat reads', 'In order %', 'Older stats left waiting (avg)', 'Newer than oldest waiting (avg min)', 'Stat wait (median min)', 'Flag', 'Note'];
 function weekendOrHoliday(ss, d, sched) {
   const wd = new Date(d + 'T12:00:00').getDay();
   if (wd === 0 || wd === 6) return true;
@@ -752,31 +752,30 @@ function readingOrder(ss, only) {
   read('Exams', ALL_EXAM_HEAD.length).forEach(r => { if (!/^\d{4}-\d{2}-\d{2}$/.test(r[0]) || !want(r[0])) return;
     const s = paceTime(r[2]), e = orderDone(r[11], r[0]); if (s == null || e == null) return;
     const sm = s * 60; if (sm < e || sm - e > ORDER.maxWaitHrs * 60) return;
-    (byDay[r[0]] = byDay[r[0]] || []).push({ who: r[1], s: sm, e: e, stat: /^stat$/i.test(r[12]), routine: /^(normal|routine)$/i.test(r[12]) }); });
+    if (/^stat$/i.test(r[12])) (byDay[r[0]] = byDay[r[0]] || []).push({ who: r[1], s: sm, e: e, stat: true }); });
   const shiftOf = {}; sched.forEach(r => { shiftOf[r[0] + '\t' + r[1]] = r[2]; });
   const fresh = {};
   Object.keys(byDay).forEach(d => {
     const stats = byDay[d].filter(x => x.stat), per = {};
-    byDay[d].forEach(x => { const p = per[x.who] = per[x.who] || { n: 0, ok: 0, passed: 0, newer: 0, waits: [], rn: 0, rwaits: [] };
-      if (x.routine) { p.rn++; p.rwaits.push(x.s - x.e); } });
+    byDay[d].forEach(x => { per[x.who] = per[x.who] || { n: 0, ok: 0, passed: 0, newer: 0, waits: [] }; });
     stats.forEach(x => { const p = per[x.who];
       const left = stats.filter(y => y !== x && y.e < x.e && y.s > x.s);
       p.n++; p.passed += left.length; if (left.length <= ORDER.passedOk) p.ok++;
       if (left.length) p.newer += x.e - Math.min.apply(null, left.map(y => y.e));
       p.waits.push(x.s - x.e); });
-    const names = Object.keys(per).filter(w => per[w].n || per[w].rn);
+    const names = Object.keys(per).filter(w => per[w].n);
     names.forEach(w => { const p = per[w], others = names.filter(o => o !== w && per[o].n);
       const pct = p.n ? Math.round(100 * p.ok / p.n) : '';
       const on = others.reduce((t, o) => t + per[o].n, 0), oPct = on ? 100 * others.reduce((t, o) => t + per[o].ok, 0) / on : null;
       const avgPassed = p.n ? Math.round(10 * p.passed / p.n) / 10 : '';
       const flag = p.n >= ORDER.minStats && avgPassed >= ORDER.flagPassed && oPct != null && pct <= oPct - ORDER.flagBelow ? 'Reads newer stats first' : '';
-      fresh[d + '\t' + w] = [d, w, shiftOf[d + '\t' + w] || '', p.n, pct, avgPassed, p.n ? Math.round(p.newer / p.n) : '', median(p.waits), p.rn, median(p.rwaits), flag]; });
+      fresh[d + '\t' + w] = [d, w, shiftOf[d + '\t' + w] || '', p.n, pct, avgPassed, p.n ? Math.round(p.newer / p.n) : '', median(p.waits), flag]; });
   });
   // Rewrite the days checked; keep notes, and keep other days as they are.
   const sh = tab(ss, 'Reading order', ORDER_HEAD); sh.getRange('A:A').setNumberFormat('@');
   const old = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, ORDER_HEAD.length).getDisplayValues() : [];
   const notes = {}, out = [];
-  old.forEach(r => { if (want(r[0]) || fresh[r[0] + '\t' + r[1]]) { if (r[11]) notes[r[0] + '\t' + r[1]] = r[11]; } else out.push(r); });
+  old.forEach(r => { if (want(r[0]) || fresh[r[0] + '\t' + r[1]]) { if (r[9]) notes[r[0] + '\t' + r[1]] = r[9]; } else out.push(r); });
   Object.keys(fresh).forEach(k => out.push(fresh[k].concat([notes[k] || ''])));
   out.sort((a, b) => a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : String(a[1]).localeCompare(String(b[1])));
   if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, ORDER_HEAD.length).clearContent();

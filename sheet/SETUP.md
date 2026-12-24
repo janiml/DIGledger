@@ -171,10 +171,10 @@ shows, per radiologist per weekend or holiday day:
   the list then (signed later by anyone). Reading oldest first keeps this near 0.
 - **Newer than oldest waiting (avg min)**: how much newer their stats were than the oldest one left.
 - **Stat wait (median min)**: done to signed.
-- **Routine inpatient reads** and their median wait: the hard, older studies that tend to wait.
 - **Flag** "Reads newer stats first": at least 10 stats, an average of 2+ older stats left waiting,
   and an in-order % at least 20 points below everyone else reading that day.
 
-It's only as complete as the group's sends: exams read by someone who doesn't send aren't seen.
+Only stats count: routine inpatient times aren't reliable, since the clock can start hours before
+the scan. It's only as complete as the group's sends: exams read by someone who doesn't send aren't seen.
 Days are checked when sent and re-checked on Build pay tabs (last 45 days). Notes typed in the Note
 column are kept. The thresholds are `ORDER` in Code.gs. Nothing here changes pay.
