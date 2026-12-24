@@ -56,12 +56,14 @@
     ct_myelo: [5, 'CT Myelogram'],
     ct_ext_wc: [5, 'CT Extremity/joint W/ contrast, or hardware'],
     mr_wo: [5, 'MR Body/Brain/Joint/Spine W/O'],
-    mra_neck_wo: [5, 'MR Angio Neck W/O'],
+    mra_neck_wo: [5, 'MR Angio Neck (W/, W/O or both)'],
     mra_head: [5, 'MR Angio Head'],
     mrv_brain: [5, 'MR Venogram Brain (MRV)'],
     cta_head: [5, 'CT Angio Head'],
     cta_neck: [5, 'CT Angio Neck'],
     mr_orbits_face_neck_wc: [5, 'MR Orbits/Face/Neck W/'],
+    mr_iac: [5, 'MR IAC W/ or W/O'],
+    mr_iac_wwo: [7, 'MR IAC W/ and W/O'],
     mr_orbits_face_neck_wwo: [7, 'MR Orbits/Face/Neck W/ and W/O'],
     mr_brain_wc: [5, 'MR Brain W/ contrast only'],
     fluoro_physician: [5, 'Fluoro by physician (incl. read)'],
@@ -245,10 +247,12 @@
     if (has(u, MR)) {
       if (has(u, /\bMRV\b|VENOGRA/) && has(u, /HEAD|BRAIN|\bVENOUS\s*SINUS|DURAL/)) return { key: 'mrv_brain' };
       if (has(u, /\bMRA\b|ANGIO/)) {
-        if (has(u, /NECK/) && !has(u, /HEAD|BRAIN/) && has(u, /\bWO\b/) && !has(u, WWO)) return { key: 'mra_neck_wo' };
+        // MR angio neck is 5 whether with, without or both.
+        if (has(u, /NECK/) && !has(u, /HEAD|BRAIN/)) return { key: 'mra_neck_wo' };
         if (has(u, /HEAD|BRAIN|\bCOW\b|WILLIS/) && !has(u, /NECK/)) return { key: 'mra_head' };
         return { ask: 'MR angiography is not on the chart' };
       }
+      if (has(u, /\bIACS?\b|INTERNAL\s*AUD/)) return { key: has(u, WWO) ? 'mr_iac_wwo' : 'mr_iac' };
       if (has(u, /BREAST/)) return { key: 'mr_breast' };
       if (has(u, /PROSTATE|RECT|PELVI?C?\s*SOFT|PELVIS|PELVIC/)) return { key: 'mr_pelvis' };
       if (has(u, /BRACH/)) return { key: 'mr_brach_plex' };
