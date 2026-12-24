@@ -1529,10 +1529,26 @@ function showReview(found, dates, photos){
       if(spare.get(k) > 0){ r.maybeDup = true; spare.set(k, spare.get(k) - 1); }
     });
   }
-  const dupOf = (r, have) => !r.force && (r.repeat || have.has(r.id) || r.maybeDup);
+  // A saved exam the reader got slightly differently this time: same accession number and body
+  // part but a different reading of the contrast ("W WO" read as "WW WO"), or one look-alike digit
+  // off (8 for 9) on the same body part, signed the same day (and the same minute when both show it).
+  function markSaved(){
+    const saved = [];
+    for(const d in state.days) dayRows(d).forEach(e => { const k = e.accession && M.accessionKey(e.accession); if(k) saved.push({ d, k, reg: regionOf(e.exam), signed: e.signed || null }); });
+    const sameReg = (a, b) => a.size === b.size && subset(a, b);
+    rows.forEach(r => {
+      r.savedDay = null;
+      if(!r.accession || r.repeat) return;
+      const k = M.accessionKey(r.accession), reg = regionOf(r.exam), sd = r.signed ? r.signed.split(' ')[0] : null;
+      const hit = saved.find(o => sameReg(o.reg, reg) && (o.k === k ||
+        (lookAlikeOff(o.k, k) && sd && o.signed && o.signed.split(' ')[0] === sd && (!r.signed.split(' ')[1] || !o.signed.split(' ')[1] || o.signed === r.signed))));
+      if(hit) r.savedDay = hit.d;
+    });
+  }
+  const dupOf = (r, have) => !r.force && (r.repeat || have.has(r.id) || r.maybeDup || !!r.savedDay);
 
   function draw(){
-    const have = existingKeys(); markUnmatched();
+    const have = existingKeys(); markUnmatched(); markSaved();
     list.textContent = '';
     let n = 0, pts = 0, dups = 0, open = 0;
     rows.forEach((r) => {
@@ -1541,7 +1557,7 @@ function showReview(found, dates, photos){
       const t = document.createElement('div'); t.className = 't';
       const ex = document.createElement('div'); ex.className = 'ex'; ex.textContent = r.exam;
       const meta = document.createElement('div'); meta.className = 'meta';
-      meta.textContent = (isDup ? (r.repeat ? 'Same exam appears earlier in these photos · ' : r.maybeDup ? 'Probably already logged (nothing on this row to check) · ' : 'Already logged ' + (['Today','Yesterday'].includes(prettyDay(have.get(r.id))) ? prettyDay(have.get(r.id)).toLowerCase() : 'on ' + prettyDay(have.get(r.id))) + ' · ') : (r.key && r.key!=='learned' ? labelFor(r.key)+' · ' : r.key==='learned' ? 'Your earlier choice · ' : '')) + (r.accession || (r.signed ? 'signed ' + clockText(Number(r.signed.split(' ')[1])) : 'no accession read')) + (r.late && !isDup ? ' · read ' + r.ageDays + ' days later' + (lateOk(r) ? ' +' + M.LATE_BONUS : oldXrayAsk(r) ? ' (+' + M.LATE_BONUS + ' if on the hospital system)' : '') : '') + (r.guessed && !isDup ? ' · name hard to read, taken from the rows around it' : '');
+      meta.textContent = (isDup ? (r.repeat ? 'Same exam appears earlier in these photos · ' : r.maybeDup ? 'Probably already logged (nothing on this row to check) · ' : 'Already logged ' + (['Today','Yesterday'].includes(prettyDay(have.get(r.id) || r.savedDay)) ? prettyDay(have.get(r.id) || r.savedDay).toLowerCase() : 'on ' + prettyDay(have.get(r.id) || r.savedDay)) + ' · ') : (r.key && r.key!=='learned' ? labelFor(r.key)+' · ' : r.key==='learned' ? 'Your earlier choice · ' : '')) + (r.accession || (r.signed ? 'signed ' + clockText(Number(r.signed.split(' ')[1])) : 'no accession read')) + (r.late && !isDup ? ' · read ' + r.ageDays + ' days later' + (lateOk(r) ? ' +' + M.LATE_BONUS : oldXrayAsk(r) ? ' (+' + M.LATE_BONUS + ' if on the hospital system)' : '') : '') + (r.guessed && !isDup ? ' · name hard to read, taken from the rows around it' : '');
       t.append(ex, meta);
       if(r.ask && !isDup){ const why = document.createElement('div'); why.className = 'why'; why.textContent = r.ask; t.append(why); }
       if(r.choice && !isDup){ const why = document.createElement('div'); why.className = 'why'; why.textContent = r.choiceMsg; t.append(why); }
@@ -1595,7 +1611,7 @@ function showReview(found, dates, photos){
       const s = need.querySelector('select'); if(s) setTimeout(() => s.focus({ preventScroll: true }), 350);
       return;
     }
-    const have = existingKeys(); markUnmatched(); const perDay = {};
+    const have = existingKeys(); markUnmatched(); markSaved(); const perDay = {};
     let n = 0, pts = 0, newSpine = 0, spineDay = null; const oldX = [];
     rows.forEach(r => {
       if(dupOf(r, have) || r.skip || r.points==null || (r.late==null && lateKind(r) !== false)) return;
