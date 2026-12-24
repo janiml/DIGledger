@@ -188,12 +188,13 @@ function combineExamTabs(ss) {
     const vrad = /^VRAD /.test(name) && head[1] === 'Time signed' && head[2] === 'Option' && head[3] === 'Category';
     const plain = !vrad && head[1] === 'Time signed' && head[2] === 'Category' && head[3] === 'Points';
     if (!vrad && !plain) return;
-    const who = vrad ? name.slice(5) : name, H = vrad ? ALL_VRAD_EXAM_HEAD : ALL_EXAM_HEAD, old = vrad ? VRAD_EXAM_HEAD : EXAM_HEAD;
+    const who = vrad ? name.slice(5) : name, H = vrad ? ALL_VRAD_EXAM_HEAD : ALL_EXAM_HEAD;
     const to = tab(ss, vrad ? 'VRAD Exams' : 'Exams', H); to.getRange('A:A').setNumberFormat('@');
     if (n > 1) {
       const rows = sh.getRange(2, 1, n - 1, w).getValues().filter(r => r[0] !== '').map(r => {
         const by = {}; head.forEach((h, i) => { by[h] = r[i]; });
-        return [String(r[0]), who].concat(old.slice(1).map(h => by[h] == null ? '' : by[h])); });
+        // Fill every column of the shared tab by name; columns the old tab didn't have stay blank.
+        return [String(r[0]), who].concat(H.slice(2).map(h => by[h] == null ? '' : by[h])); });
       if (rows.length) to.getRange(to.getLastRow() + 1, 1, rows.length, H.length).setValues(rows);
     }
     ss.deleteSheet(sh);
