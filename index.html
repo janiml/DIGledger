@@ -1826,8 +1826,8 @@ async function sendToVradSheet(payload){
 function fpOf(x){ const s = JSON.stringify(x); let h = 5381; for(let i = 0; i < s.length; i++) h = (h * 33 + s.charCodeAt(i)) >>> 0; return h.toString(36); }
 function sendParts(d, only){
   const parts = [], slug = (w) => w.replace(/\W+/g, '-');
-  if(only !== 'vrad' && shiftRows(d).length){ const rep = checkerReport(d); parts.push({ k: 'shift', label: 'Shift work', rep, fp: fpOf(rep.payload), fname: 'dig-productivity-' + slug(rep.who) + '-' + d + '.csv', send: () => sendToSheet(rep.payload) }); }
-  if(only !== 'shift' && vradRows(d).length){ const rep = vradReport(d); parts.push({ k: 'vrad', label: 'VRAD work', rep, fp: fpOf(rep.payload), fname: 'dig-vrad-' + slug(rep.who) + '-' + d + '.csv', send: () => sendToVradSheet(rep.payload) }); }
+  if(only !== 'vrad' && shiftRows(d).length){ const rep = checkerReport(d); parts.push({ k: 'shift', label: 'Shift work', rep, fp: fpOf(rep.payload), raw: fpOf(shiftRows(d)), fname: 'dig-productivity-' + slug(rep.who) + '-' + d + '.csv', send: () => sendToSheet(rep.payload) }); }
+  if(only !== 'shift' && vradRows(d).length){ const rep = vradReport(d); parts.push({ k: 'vrad', label: 'VRAD work', rep, fp: fpOf(rep.payload), raw: fpOf(vradRows(d)), fname: 'dig-vrad-' + slug(rep.who) + '-' + d + '.csv', send: () => sendToVradSheet(rep.payload) }); }
   return parts;
 }
 // sheet: on Lisa's sheet as the day is now · changed: sent, then changed · mailed: emailed only ·
@@ -1836,7 +1836,15 @@ function sendState(d, parts){
   parts = parts || sendParts(d); if(!parts.length) return null;
   const s = (state.sheetSent || {})[d] || {}, m = (state.mailed || {})[d] || {}, old = { shift: (state.sent || {})[d], vrad: (state.vradSent || {})[d] };
   const at = (o) => Math.max(0, ...parts.map(p => o[p.k + 'At'] || o[p.k] || 0));
-  if(parts.every(p => s[p.k] === p.fp)) return { k: 'sheet', at: at(s) };
+  // A rule change alters what the app would send, not what you logged. Days before today that are
+  // already on the sheet stay as sent unless you changed the exams yourself; today's day (and later)
+  // picks up the new rule. Days sent before the app kept this check are left alone.
+  const same = (p) => {
+    if(s[p.k] === p.fp){ if(!s[p.k + 'Raw']) s[p.k + 'Raw'] = p.raw; return true; }
+    if(d >= today()) return false;
+    return s[p.k + 'Raw'] ? s[p.k + 'Raw'] === p.raw : true;
+  };
+  if(parts.every(p => s[p.k] && same(p))) return { k: 'sheet', at: at(s) };
   if(parts.some(p => s[p.k])) return { k: 'changed' };
   if(parts.some(p => m[p.k])) return { k: 'mailed', at: at(m) };
   if(at(old)) return { k: 'old', at: at(old) };
@@ -1882,7 +1890,7 @@ function openSend(d, only){
     go.disabled = true; go.textContent = 'Sending…';
     const done = [], failed = [];
     for(const p of parts){
-      try{ await p.send(); done.push(p); state.sheetSent = state.sheetSent || {}; state.sheetSent[d] = Object.assign({}, state.sheetSent[d], { [p.k]: p.fp, [p.k + 'At']: Date.now() }); save(); }
+      try{ await p.send(); done.push(p); state.sheetSent = state.sheetSent || {}; state.sheetSent[d] = Object.assign({}, state.sheetSent[d], { [p.k]: p.fp, [p.k + 'Raw']: p.raw, [p.k + 'At']: Date.now() }); save(); }
       catch(e){ failed.push([p, e && e.message && !/fetch|network|load/i.test(e.message) ? e.message : 'Could not reach the sheet (no internet?).']); }
     }
     if(!failed.length){ closeSheet(); render(); toast((both ? 'Shift + VRAD work' : parts[0].label) + ' sent to Lisa\'s sheet. Sending this day again replaces it.'); return; }
