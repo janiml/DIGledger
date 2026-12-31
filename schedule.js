@@ -115,6 +115,8 @@
     const u = clean(assignment).toUpperCase();
     if (OFF.test(u) || EXTRA.test(u)) return null;
     if (/\bIR\b/.test(u)) return 0;
+    // VIP / Gen DIC (Wiechmann, Tuesdays): no points threshold.
+    if (/^VIP\b/.test(u)) return 0;
     if (/^LC (MAMMO|HOSP)\b/.test(u)) return 175;
     if (/^NFR HOSP\b/.test(u)) return 125;
     if (/^(WE|HOL)\b/.test(u)) return 225;
