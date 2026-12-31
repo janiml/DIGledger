@@ -281,10 +281,23 @@ const dayRows = (d) => state.days[d] || [];
 // X-rays only. The accession tells the system: AB + 6 digits is the office system, A + 12 digits +
 // letters (H, LC, P…) the hospital. For an X-ray with no accession read, the reader says which.
 const LATE_CTMR = /^(ct|cta|mr|mra|mrv)_/;
+// Rules from this day on (days before keep the rules they were paid under):
+// - Old-read +1: day shifts only (a shift that starts at 6 am or later and ends by 8 pm), any exam.
+// - After hours on a day shift (VRAD work signed from 6 pm): it counts toward the shift first, until
+//   the day is AFTER_HOURS_FILL points past target (paid as usual at $7 a point); after that it's
+//   paid at the VRAD rates ($10 a point, no cap).
+const NEW_RULES_FROM = '2027-01-01', AFTER_HOURS_AT = 18 * 60, AFTER_HOURS_FILL = 100;
+const rowDay = (r) => r.day || (r.signed ? String(r.signed).split(' ')[0] : null);
+// The day's shift, if it's a day shift.
+const dayShiftOn = (d) => { if(!targetOn(d)) return null; const sh = S.readingShift(shiftsOn(d), state.targets); return sh && sh.start >= 6 && sh.end <= 20 ? sh : null; };
 const xraySystem = (r) => { const a = String(r.accession || '').toUpperCase().replace(/\s+/g, '');
   if(/^AB\d{5,7}$/.test(a)) return 'office'; if(/^A\d{10,14}[A-Z]{0,4}$/.test(a)) return 'hospital'; return r.xraySys || null; };
 // true: an old one gets the +1 · false: never · 'ask': an X-ray whose system isn't known yet.
 function lateKind(r){ const k = r.key || '';
+  // From NEW_RULES_FROM: the +1 is for work on a day shift only (any exam), never for VRAD or after-hours
+  // work, evening or overnight shifts, or days off.
+  const day = rowDay(r);
+  if(day && day >= NEW_RULES_FROM) return !!dayShiftOn(day) && !vradKind(r);
   if(LATE_CTMR.test(k)) return true;
   if(OFFICE_XRAY_KEYS.includes(k)){ const sys = xraySystem(r); return sys === 'hospital' ? true : sys === 'office' ? false : 'ask'; }
   return false; }
@@ -375,7 +388,27 @@ const VRAD = [
 const vradOpt = (k) => VRAD.find(o => o.k === k) || null;
 const vradList = () => state.vrad || (state.vrad = []);
 const vradActive = () => vradList().find(x => !x.e) || null;
-function vradKind(r){
+function vradKind(r){ const k = vradKind0(r); return k && heldToShift(r) ? null : k; }
+// VRAD work on a day-shift day that still counts toward the shift: signed before 6 pm, or before the
+// day reached target + AFTER_HOURS_FILL points (in signing order).
+function heldToShift(r){
+  if(!r.signed) return false;
+  const [day, mm] = String(r.signed).split(' '); if(mm == null || mm === '' || day < NEW_RULES_FROM) return false;
+  if(!dayShiftOn(day)) return false;
+  if(Number(mm) < AFTER_HOURS_AT) return true;
+  const unlock = targetOn(day).target + AFTER_HOURS_FILL;
+  const list = dayRows(day).filter(x => x.signed && String(x.signed).split(' ')[1] !== '' && String(x.signed).split(' ')[0] === day);
+  if(!list.includes(r)) list.push(r);
+  const t = (x) => Number(String(x.signed).split(' ')[1]);
+  let cum = 0;
+  for(const x of list.map((x, i) => [x, i]).sort((a, b) => t(a[0]) - t(b[0]) || a[1] - b[1]).map(a => a[0])){
+    const held = !vradKind0(x) ? null : (t(x) < AFTER_HOURS_AT || cum < unlock);
+    if(x === r) return !!held;
+    if(held !== false) cum += x.points || 0;
+  }
+  return false;
+}
+function vradKind0(r){
   if(!r) return null;
   // Added by hand while an option was on: tagged when added.
   if(r.vrad){ const o = vradOpt(r.vrad); return o && o.fits(r) ? r.vrad : null; }
@@ -606,7 +639,7 @@ function render(){
     const pay = dayMoney(k);
     if(pay && pay.off){ meta += ' · off day · ' + money(pay.dollars); if(pay.dollars) el.querySelector('.pts').classList.add('hit'); }
     else if(tg){ meta += ' · target ' + tg.target + (tot >= tg.target ? (pay && pay.dollars ? ' · +' + (tot - tg.target) + ' = ' + money(pay.dollars) + (pay.past ? ' · ' + pay.past + ' past cap' : '') : ' · reached') : ' · ' + (tg.target - tot) + ' short'); if(tot >= tg.target) el.querySelector('.pts').classList.add('hit'); }
-    if(k < today()){ const st = sendState(k); if(st && st.k !== 'sheet' && st.k !== 'old') meta += st.k === 'changed' ? ' · changed since sent' : st.k === 'mailed' ? ' · emailed, not on sheet' : ' · not sent'; }
+    if(k < today()){ const st = sendState(k); if(st && st.k !== 'sheet' && st.k !== 'old') meta += st.k === 'changed' ? ' · changed since submitted' : st.k === 'mailed' ? ' · emailed, not on sheet' : ' · not submitted'; }
     el.querySelector('.meta').textContent = meta;
     el.querySelector('.pts').textContent = tot;
     el.onclick = () => { current = k; render(); window.scrollTo({top:0,behavior:'smooth'}); };
@@ -828,12 +861,12 @@ $('vradBtn').onclick = () => { try{ openVrad(); }catch(e){ toast('VRAD could not
 function openVrad(){
   const on = vradActive(), now = Date.now(), d = localDay(now);
   const sheet = openSheet();
-  sheet.innerHTML = '<h3>VRAD</h3><div class="sub">For work outside your shift: a day off, or before or after hours. Pick what you\'re doing, do the work, send it in, then turn it off. Only exams signed while it\'s on count, and each option is paid and sent on its own (to the sheet\'s VRAD tabs), apart from your shift.</div>' +
+  sheet.innerHTML = '<h3>VRAD</h3><div class="sub">For work outside your shift: a day off, or before or after hours. Pick what you\'re doing, do the work, send it in, then turn it off. Only exams signed while it\'s on count, and each option is paid and sent on its own (to the sheet\'s VRAD tabs), apart from your shift. On a day shift, VRAD pay starts at 6 pm, once the day is 100 points past your target: work before that counts toward your shift ($' + S.BONUS_PER_POINT + ' a point).</div>' +
     '<div class="shot-ok" style="font-size:14px" id="vrNow" hidden></div>' +
     '<div class="vrad-opts" id="vrOpts"></div>' +
     '<div class="list" id="vrList"></div>' +
     '<details><summary style="cursor:pointer;color:var(--teal);font-weight:600">Add a time you forgot to start</summary><div style="display:grid;gap:8px;margin-top:10px"><label class="field"><span>Doing</span><select id="vrKind"></select></label><label class="field"><span>Started</span><input type="datetime-local" id="vrFrom"></label><label class="field"><span>Ended</span><input type="datetime-local" id="vrTo"></label><button class="btn btn-quiet" id="vrAdd">Add this time</button></div></details>' +
-    '<div class="sheet-actions"><button class="btn btn-quiet" id="vrCancel">Close</button><button class="btn btn-primary" id="vrSend">Send VRAD work to Lisa\'s sheet</button></div><p class="send-state" id="vrSent" hidden></p>';
+    '<div class="sheet-actions"><button class="btn btn-quiet" id="vrCancel">Close</button><button class="btn btn-primary" id="vrSend">Submit VRAD work</button></div><p class="send-state" id="vrSent" hidden></p>';
   const nowEl = sheet.querySelector('#vrNow');
   if(on){ const bs = vradPay(localDay(on.s)).filter(x => x.o.k0 === on.k);
     nowEl.hidden = false; nowEl.textContent = vradOpt(on.k).label + ' on since ' + clockOf(on.s) + (bs.length ? ' · ' + bs.map(b => vradWhat(b) + ' = ' + money(b.dollars)).join(' · ') : ' · nothing signed yet') + '. Tap it again to turn it off.'; }
@@ -1438,8 +1471,7 @@ function showReview(found, dates, photos){
     if(!noLate && doubt && (doubt.readAge >= M.LATE_DAYS) !== late){ lateAsk = { msg: doubtTxt + 'Counted as done the day it was read (not late). Change it if it really was read late.', readAge: doubt.readAge, fixedAge: f.ageDays }; late = false; }
     let day = S.creditDay(f.signedDate, f.signedTime, state.schedule && state.schedule.name ? myDays() : null, state.targets);
     if(day && day > today()) day = today();   // never credit a day that hasn't happened
-    rows.push({ signed, id, repeat, force: false, photo: f.photo, linked: !!f.linked, choice, choiceMsg, day, signedDate: f.signedDate, exam: f.exam, accession: f.accession, akey: k, key, points, ask: c.ask || null, norm, remember: !(f.unreadable || f.partial || f.guessed), guessed: !!f.guessed, late, lateAsk, ageDays: f.ageDays,
-      done: f.examDate && /^\d{4}-/.test(f.examDate) && f.examTime != null && !f.examGuess ? f.examDate + ' ' + f.examTime : null, prio: f.priority || null });
+    rows.push({ signed, id, repeat, force: false, photo: f.photo, linked: !!f.linked, choice, choiceMsg, day, signedDate: f.signedDate, exam: f.exam, accession: f.accession, akey: k, key, points, ask: c.ask || null, norm, remember: !(f.unreadable || f.partial || f.guessed), guessed: !!f.guessed, late, lateAsk, ageDays: f.ageDays });
   }
 
   // Linked CTAs: if both halves of a pair show on the list (signed within 10 minutes of each
@@ -1630,8 +1662,6 @@ function showReview(found, dates, photos){
       if(r.ask && r.remember) state.learned[r.norm] = r.points;
       const entry = { exam: r.exam, accession: r.accession, akey: r.akey, key: r.key || 'learned', points: r.points, source: 'scan', at: Date.now() };
       if(r.signed) entry.signed = r.signed;
-      if(r.done) entry.done = r.done;
-      if(r.prio) entry.prio = r.prio;
       if(r.late){ entry.late = true; entry.ageDays = r.ageDays; }
       const d = dayFor(r) || current;
       (state.days[d] = state.days[d] || []).push(entry); perDay[d] = (perDay[d]||0) + 1;
@@ -1752,10 +1782,7 @@ function checkerReport(d){
       dollars: money ? money.dollars : 0, late, hardware: hardwareOn(d), sosPts: money ? money.sos || 0 : 0, sosTimes: sosT, helperPts: money ? money.helper || 0 : 0,
       officeXrays: money ? money.officeXray || 0 : 0, officeUsPts: money ? money.officeUs || 0 : 0, officeTimes: offT,
       onsite: dayExtras(d).onsite, drive: dayExtras(d).drive, shiftDiff: dayExtras(d).diff },
-    rows: rows.map(r => ({ time: r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', category: cat(r), points: entryPts(r), late: lateOk(r) && !officeKind(r), source: r.source || '', sos: isSos(d, r.signed), helper: isHelper(d, r.signed), office: !tg && officeKind(r) ? officeKind(r) : '',
-      // When the exam was done and its priority, for the sheet's weekend reading-order check. Left out
-      // when not known, so days sent before this was kept don't read as changed.
-      ...(r.done ? { done: r.done.split(' ')[0] + ' ' + clockText(Number(r.done.split(' ')[1])) } : {}), ...(r.prio ? { priority: r.prio } : {}) })) };
+    rows: rows.map(r => ({ time: r.signed ? clockText(Number(r.signed.split(' ')[1])) : '', category: cat(r), points: entryPts(r), late: lateOk(r) && !officeKind(r), source: r.source || '', sos: isSos(d, r.signed), helper: isHelper(d, r.signed), office: !tg && officeKind(r) ? officeKind(r) : '' })) };
   if(hardwareOn(d)) payload.rows.push({ time: '', category: 'Spine CT hardware x' + hardwareOn(d), points: hardwareOn(d) * M.HARDWARE_BONUS, late: false, source: 'manual' });
   // Subject: "Ware Dec 18, 2026 1-9 211 points" (the shift as the schedule names it, without "SHIFT").
   const shortShift = shiftsOn(d).map(x => String(x).replace(/^SHIFT\s+/i, '')).join(', ');
@@ -1851,15 +1878,15 @@ function sendState(d, parts){
   return { k: 'none' };
 }
 // The button says what it sends.
-function sendLabel(parts){ return 'Send ' + (parts.length > 1 ? 'shift + VRAD work' : parts[0].k === 'vrad' ? 'VRAD work' : 'shift work') + ' to Lisa\'s sheet'; }
+function sendLabel(parts){ return parts.length === 1 && parts[0].k === 'vrad' ? 'Submit VRAD work' : 'Submit work'; }
 function sentWhen(t){ return (localDay(t) === today() ? 'today ' : prettyDay(localDay(t)) + ', ') + clockOf(t); }
 function sendStateText(d, st){
   if(!st) return null;
-  if(st.k === 'sheet') return { warn: false, text: '✓ On Lisa\'s sheet · sent ' + sentWhen(st.at) };
-  if(st.k === 'changed') return { warn: true, text: 'Changed since you sent it · tap to send again' };
-  if(st.k === 'mailed') return { warn: true, text: 'Emailed only, not on Lisa\'s sheet · tap to send it there' };
-  if(st.k === 'old') return { warn: false, text: 'Sent ' + sentWhen(st.at) + ' · tap to send to Lisa\'s sheet again' };
-  return { warn: d < today(), text: 'Not on Lisa\'s sheet yet · tap to send' };
+  if(st.k === 'sheet') return { warn: false, text: '✓ Submitted ' + sentWhen(st.at) };
+  if(st.k === 'changed') return { warn: true, text: 'Changed since you submitted it · tap to submit again' };
+  if(st.k === 'mailed') return { warn: true, text: 'Emailed only, not on Lisa\'s sheet · tap to submit again' };
+  if(st.k === 'old') return { warn: false, text: 'Sent ' + sentWhen(st.at) + ' · tap to submit again' };
+  return { warn: d < today(), text: 'Not submitted yet · tap to submit' };
 }
 onKey($('sendDay'), () => openSend(current));
 onKey($('sendState'), () => openSend(current));
@@ -1868,17 +1895,17 @@ function openSend(d, only){
   const parts = sendParts(d, only);
   if(!parts.length) return toast(only === 'vrad' ? 'No VRAD work on ' + prettyDay(d) + ' yet.' : 'Nothing logged on ' + prettyDay(d) + ' yet.');
   const sheet = openSheet(), both = parts.length > 1;
-  const goLabel = () => state.sheetCode ? sendLabel(parts) : 'Save code and send';
-  sheet.innerHTML = '<h3>' + sendLabel(parts).replace(' to Lisa\'s sheet', '') + ' · ' + prettyDay(d) + '</h3>' +
+  const goLabel = () => state.sheetCode ? sendLabel(parts) : 'Save code and submit';
+  sheet.innerHTML = '<h3>' + sendLabel(parts) + ' · ' + prettyDay(d) + '</h3>' +
     '<div class="sub" id="snSub"></div>' +
-    '<div id="snCode" class="callout" style="display:grid;gap:8px"' + (state.sheetCode ? ' hidden' : '') + '><div>This phone needs the <b>sheet group code</b> once. Ask Lisa for it (or for her setup link). After that, this button sends straight to the sheet.</div><label class="field"><span>Group code</span><input id="snCodeIn" autocomplete="off" autocapitalize="characters"></label></div>' +
+    '<div id="snCode" class="callout" style="display:grid;gap:8px"' + (state.sheetCode ? ' hidden' : '') + '><div>This phone needs the <b>sheet group code</b> once. Ask Lisa for it (or for her setup link). After that, this button submits straight to the sheet.</div><label class="field"><span>Group code</span><input id="snCodeIn" autocomplete="off" autocapitalize="characters"></label></div>' +
     '<div id="snErr" class="callout" style="border:1px solid var(--amber)" hidden></div>' +
     '<button class="btn btn-primary" id="snGo"></button>' +
     '<details><summary style="cursor:pointer;color:var(--teal);font-weight:600">What gets sent</summary><div style="font-size:13px;color:var(--muted);margin:8px 0">No patient names or accession numbers. Sending a day again replaces it on the sheet.</div><pre id="snText" style="white-space:pre-wrap;font-size:12.5px;background:var(--raised);border:1px solid var(--line);border-radius:10px;padding:10px;max-height:40vh;overflow:auto;margin:0"></pre></details>' +
-    '<div id="snFall" style="display:grid;gap:8px" hidden><div class="note">Only if the sheet won\'t work: Lisa then has to type this into the sheet by hand.</div><div class="sheet-actions" id="snFallBtns"></div></div>' +
-    '<div class="links"><button id="snMore">Sheet not working? Email Lisa instead</button><button id="snCancel">Cancel</button></div>';
+    '<div id="snFall" style="display:grid;gap:8px" hidden><div class="note">Only if the sheet won\'t work: Lisa then has to type it into the sheet by hand.</div><div class="sheet-actions" id="snFallBtns"></div></div>' +
+    '<div class="links"><button id="snMore">Other ways to send</button><button id="snCancel">Cancel</button></div>';
   const st = sendStateText(d, sendState(d, parts));
-  sheet.querySelector('#snSub').textContent = (both ? 'Goes to Lisa\'s sheet: shift work to the shift tabs, VRAD work to the VRAD tabs. ' : parts[0].k === 'vrad' ? 'Goes to the VRAD tabs on Lisa\'s sheet. ' : 'Goes to the shift tabs on Lisa\'s sheet. ') + (st ? st.text.replace(/ · tap.*$/, '').replace(/^✓ /, '') + '.' : '');
+  sheet.querySelector('#snSub').textContent = 'Fills in Lisa\'s sheet' + (both ? ' (shift and VRAD tabs)' : parts[0].k === 'vrad' ? ' (VRAD tabs)' : '') + ', then opens an email to Lisa with the date, shift and points in the subject: tap Send in your mail app. ' + (st ? st.text.replace(/ · tap.*$/, '').replace(/^✓ /, '') + '.' : '');
   sheet.querySelector('#snText').textContent = parts.map(p => (both ? '— ' + p.label + ' —\n' : '') + p.rep.text).join('\n\n');
   const go = sheet.querySelector('#snGo'), err = sheet.querySelector('#snErr'), fall = sheet.querySelector('#snFall');
   go.textContent = goLabel();
@@ -1893,17 +1920,27 @@ function openSend(d, only){
       try{ await p.send(); done.push(p); state.sheetSent = state.sheetSent || {}; state.sheetSent[d] = Object.assign({}, state.sheetSent[d], { [p.k]: p.fp, [p.k + 'Raw']: p.raw, [p.k + 'At']: Date.now() }); save(); }
       catch(e){ failed.push([p, e && e.message && !/fetch|network|load/i.test(e.message) ? e.message : 'Could not reach the sheet (no internet?).']); }
     }
-    if(!failed.length){ closeSheet(); render(); toast((both ? 'Shift + VRAD work' : parts[0].label) + ' sent to Lisa\'s sheet. Sending this day again replaces it.'); return; }
+    if(!failed.length){ render(); emailDone(true); return; }
     // A rejected code shouldn't stick: the box comes back to type it again.
     if(failed.some(f => /group code/.test(f[1]))){ delete state.sheetCode; save(); sheet.querySelector('#snCode').hidden = false; }
-    err.textContent = (done.length ? done.map(p => p.label).join(' and ') + ' sent. ' : '') + failed.map(f => (both ? f[0].label + ' not sent: ' : 'Not sent: ') + f[1]).join(' ') + ' Try again, or email Lisa below.';
-    err.hidden = false; go.disabled = false; go.textContent = done.length ? 'Try again' : goLabel(); render(); showFall();
+    err.textContent = (done.length ? done.map(p => p.label).join(' and ') + ' sent. ' : '') + failed.map(f => (both ? f[0].label + ' not sent: ' : 'Not sent: ') + f[1]).join(' ') + ' The email to Lisa still opens, so she has the day. Try the sheet again later.';
+    err.hidden = false; go.disabled = false; go.textContent = done.length ? 'Try again' : goLabel(); render();
+    // The email still goes, so Lisa has the day even when the sheet didn't take it.
+    if(!failed.some(f => /group code/.test(f[1]))) openMail(); showFall();
   };
   // Fallback: email text (address filled in) or a file per part through the phone's share menu.
   const fb = sheet.querySelector('#snFallBtns'), mailed = (ps) => { state.mailed = state.mailed || {}; const m = state.mailed[d] = Object.assign({}, state.mailed[d]); ps.forEach(p => m[p.k] = Date.now()); save(); render(); };
   const subject = parts.map(p => p.rep.subject).join(' · ');
-  const mailB = document.createElement('button'); mailB.className = 'btn btn-quiet'; mailB.textContent = 'Email text';
-  mailB.onclick = () => { mailed(parts); location.href = 'mailto:' + encodeURIComponent(checkerEmail()) + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(parts.map(p => p.rep.text).join('\n\n')); closeSheet(); };
+  const openMail = () => { mailed(parts); location.href = 'mailto:' + encodeURIComponent(checkerEmail()) + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(parts.map(p => p.rep.text).join('\n\n')); };
+  // After the sheet took it: open the email, and say what happened in case the mail app didn't open.
+  function emailDone(){
+    openMail();
+    sheet.innerHTML = '<h3>Submitted · ' + prettyDay(d) + '</h3><div class="shot-ok" style="font-size:14px">✓ On Lisa\'s sheet. Your email to Lisa is open: tap Send. Submitting this day again replaces it on the sheet.</div><div class="sub" id="sdSubj"></div><div class="sheet-actions"><button class="btn btn-quiet" id="sdMail">Open the email again</button><button class="btn btn-primary" id="sdDone">Done</button></div>';
+    sheet.querySelector('#sdSubj').textContent = 'Subject: ' + subject;
+    sheet.querySelector('#sdMail').onclick = openMail; sheet.querySelector('#sdDone').onclick = closeSheet;
+  }
+  const mailB = document.createElement('button'); mailB.className = 'btn btn-quiet'; mailB.textContent = 'Email only';
+  mailB.onclick = () => { openMail(); closeSheet(); };
   fb.append(mailB);
   // iPhones only open the share menu straight from the tap: nothing may be awaited before it.
   parts.forEach(p => { const b = document.createElement('button'); b.className = 'btn btn-quiet'; b.textContent = both ? 'Send ' + p.k + ' file' : 'Send file';
