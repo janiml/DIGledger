@@ -314,7 +314,7 @@ function payTabs(ss, day, who) {
 }
 
 // Pay Summary <Month>: this period's rates, then one row per radiologist with everything owed.
-const SUM_HEAD = ['Radiologist', 'Shift points', 'Shift pay', 'DIG', 'DIG XR', 'IP/ER', 'Backup', 'MG', 'Free', 'VRAD pay', 'Helper points', 'Helper shifts', 'Helper pay', 'On-site', 'Drive', 'Shift diff', 'Total owed'];
+const SUM_HEAD = ['Radiologist', 'Shift points', 'Shift pay', 'DIG', 'DIG XR', 'IP/ER', 'Backup', 'MG', 'Free', 'VRAD pay', 'Helper points', 'Helper shifts', 'Helper pay', 'On-site', 'Drive', '3-11', '5-1', '4-1', 'Backup call', 'Total owed'];
 const SUM_ROW = 8; // first radiologist row
 function summaryTab(ss, p) {
   const title = 'Pay Summary ' + p.name; let sh = ss.getSheetByName(title);
@@ -365,7 +365,7 @@ function summaryNames(ss, p, who) {
     at(P, 'Total Points', 2, r), at(P, 'Total Pay', 2, r),
     at(V, 'Total Pay', 1, r), at(V, 'Total Pay', 1, r, 1), at(V, 'Total Pay', 1, r, 2), at(V, 'Total Pay', 1, r, 3), at(V, 'Total Pay', 1, r, 4), at(V, 'Total Pay', 1, r, 5),
     '=SUM(D' + r + ':I' + r + ')', at(H, 'Total Points', 2, r), at(H, 'Shifts Worked', 2, r), at(H, 'Total Pay', 2, r),
-    days('D', r), days('E', r), days('F', r), '=C' + r + '+J' + r + '+M' + r + '+N' + r + '+O' + r + '+P' + r]; }));
+    days('D', r), days('E', r), days('F', r), days('G', r), days('H', r), days('I', r), '=C' + r + '+J' + r + '+M' + r + '+SUM(N' + r + ':S' + r + ')']; }));
   const first = SUM_ROW, last = totRow - 1;
   sh.getRange(totRow, 1).setValue('Total');
   sh.getRange(totRow, 2, 1, W - 1).setFormulas([SUM_HEAD.slice(1).map((_, k) => all.length ? '=SUM(' + col(k + 2) + first + ':' + col(k + 2) + last + ')' : '')]);
@@ -546,6 +546,21 @@ function helperPtsOn(ss, day) {
 // are filled; a day the app sent keeps the app's numbers.
 // Radiologists not paid on-site, drive or shift diff (as in the app's schedule.js).
 const NO_EXTRAS = ['calimano', 'wolkstein'];
+// Backup call pays $200 and 2nd backup $100 a day, from BACKUP_FROM (the pay period they were added in).
+const BACKUP_FROM = '2026-12-21', BACKUP_PAY = 200, BACKUP2_PAY = 100;
+// The Schedule tab's pay columns: [on-site, drive, 3-11, 5-1, 4-1, backup call].
+function scheduleExtras(shift, day, who) {
+  if (NO_EXTRAS.indexOf(String(who).trim().toLowerCase()) >= 0) return [0, 0, 0, 0, 0, 0];
+  const list = String(shift || '').split(/\s*,\s*/).map(a => a.replace(/\s+/g, ' ').trim().toUpperCase());
+  const [y, m, d] = day.split('-').map(Number), dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay(), weekday = dow >= 1 && dow <= 5;
+  const has = (re) => list.some(a => re.test(a));
+  const e = extrasFor(shift, day, who);
+  const d311 = weekday && has(/^SHIFT 3-11\b/) && !has(/^SHIFT 5-1\b/) ? 400 : 0;
+  const d51 = weekday && has(/^SHIFT 5-1\b/) ? 600 : 0;
+  const d41 = !d51 && has(/^(WE|HOL) 4-1\b/) ? 600 : 0;
+  const backup = day < BACKUP_FROM ? 0 : has(/^BACKUP CALL\b/) ? BACKUP_PAY : has(/^2ND BACKUP\b/) ? BACKUP2_PAY : 0;
+  return [e[0], e[1], d311, d51, d41, backup];
+}
 function extrasFor(shift, day, who) {
   if (NO_EXTRAS.indexOf(String(who).trim().toLowerCase()) >= 0) return [0, 0, 0];
   const list = String(shift || '').split(/\s*,\s*/).map(a => a.replace(/\s+/g, ' ').trim().toUpperCase());
@@ -566,7 +581,7 @@ function extrasFor(shift, day, who) {
 // Schedule tab holds one row per radiologist per day, refreshed from the file at most every
 // few hours (and always by DIG Ledger → Build pay tabs).
 const SCHEDULE_URL = 'https://raw.githubusercontent.com/janiml/DIGledger/main/schedule.csv';
-const SCHEDULE_HEAD = ['Date', 'Radiologist', 'Assignments', 'On-site $', 'Drive $', 'Shift diff $'];
+const SCHEDULE_HEAD = ['Date', 'Radiologist', 'Assignments', 'On-site $', 'Drive $', '3-11 $', '5-1 $', '4-1 $', 'Backup call $'];
 // People on the export who don't use the ledger (as in the app's schedule.js).
 const HIDDEN_NAMES = ['b patel', 'bossier', 'coughlin', 'johnson', 'kardos', 'landauer', 'locum 1', 'vistelle', 'hardin', 'executive'];
 function loadSchedule(ss, force) {
@@ -584,7 +599,7 @@ function loadSchedule(ss, force) {
       const k = d + '\t' + w; (by[k] = by[k] || []).push(a); }); });
   applySwaps(ss, by);
   const out = Object.keys(by).sort().map(k => { const [d, w] = k.split('\t'), list = by[k].join(', ');
-    return [d, w, list].concat(extrasFor(list, d, w)); });
+    return [d, w, list].concat(scheduleExtras(list, d, w)); });
   const sh = tab(ss, 'Schedule', SCHEDULE_HEAD);
   if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, SCHEDULE_HEAD.length).clearContent();
   sh.getRange('A:A').setNumberFormat('@');
@@ -651,7 +666,7 @@ function scheduledNames(ss, p) {
   const from = iso(p.days[0]), to = iso(p.days[p.days.length - 1]), now = iso(new Date()), names = [];
   sh.getRange(2, 1, sh.getLastRow() - 1, SCHEDULE_HEAD.length).getValues().forEach(r => {
     const d = String(r[0]); if (d < from || d > to || d > now) return;
-    if ((Number(r[3]) || 0) + (Number(r[4]) || 0) + (Number(r[5]) || 0) > 0 && names.indexOf(r[1]) < 0) names.push(String(r[1])); });
+    if ([3, 4, 5, 6, 7, 8].some(c => (Number(r[c]) || 0) > 0) && names.indexOf(r[1]) < 0) names.push(String(r[1])); });
   return names.sort();
 }
 
