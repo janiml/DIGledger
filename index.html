@@ -539,13 +539,18 @@ function renderRemind(){
 }
 
 // ---------- render ----------
+// Days ahead can be looked at (where you're scheduled), as far as the loaded schedule goes, but not logged.
+const lastDay = () => { const all = (state.schedule && state.schedule.all) || {}, t = today(); let e = t;
+  for(const n in all) for(const d in all[n]) if(d > e && (all[n][d] || []).length) e = d;
+  return e; };
 function render(){
-  if(current > today()) current = today();   // no future days
+  if(current > lastDay()) current = lastDay();
   // "Today" and "Yesterday" get the date underneath ("Dec 22"); other days already show it.
   { const lab = $('dayLabel'), p = prettyDay(current); lab.textContent = p;
     if(p === 'Today' || p === 'Yesterday'){ const sm = document.createElement('small'); sm.textContent = parseIso(current).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); lab.append(sm); } }
   renderRemind();
-  $('dayInput').value = current; $('dayInput').max = today(); $('nextDay').disabled = current >= today();
+  $('dayInput').value = current; $('dayInput').max = lastDay(); $('nextDay').disabled = current >= lastDay();
+  { const ahead = current > today(); document.querySelector('.actions').hidden = ahead; document.querySelectorAll('main > p.hint').forEach(el => { if(ahead) el.hidden = true; else if(!el.id) el.hidden = false; }); }
   const rows = dayRows(current);
   // While a VRAD option is on, the big number is that session alone, starting from 0.
   const von = vradActive(), vSess = von && localDay(von.s) === current ? von : null;
@@ -745,6 +750,16 @@ function renderGoal(){
   if(!state.schedule){ g.hidden = true; return; }
   g.hidden = false;
   const shifts = shiftsOn(current), tg = targetOn(current), pts = dayTotal(current);
+  // A day ahead: just where you're scheduled.
+  if(current > today()){
+    const row = document.createElement('div'); row.className = 'g-row';
+    const left = document.createElement('span'), right = document.createElement('span'); row.append(left, right); g.append(row);
+    const a = document.createElement('b'); a.textContent = 'Scheduled'; left.append(a, ' · ' + (shifts.length ? shifts.map(titleCase).join(' · ') : 'nothing on the schedule'));
+    right.textContent = tg ? 'Target ' + tg.target : shifts.length ? 'Off day' : '';
+    const ex = dayExtras(current); if(ex.total){ const st = document.createElement('div'); st.className = 'g-status'; st.style.marginTop = '7px'; st.textContent = ex.items && ex.items.length ? ex.items.map(i => i.label + ' ' + money(i.dollars)).join(' · ') : 'Extras ' + money(ex.total); g.append(st); }
+    const note = document.createElement('div'); note.className = 'g-status'; note.style.marginTop = '7px'; note.textContent = 'You can log work here once the day comes.'; g.append(note);
+    return;
+  }
   const row = document.createElement('div'); row.className = 'g-row';
   const left = document.createElement('span'), right = document.createElement('span');
   row.append(left, right); g.append(row);
@@ -980,10 +995,10 @@ function askOldXrays(list, n, pts, then){
 }
 
 // ---------- day nav ----------
-function shift(n){ const d = parseIso(current); d.setDate(d.getDate()+n); current = iso(d) > today() ? today() : iso(d); render(); }
+function shift(n){ const d = parseIso(current); d.setDate(d.getDate()+n); current = iso(d) > lastDay() ? lastDay() : iso(d); render(); }
 $('prevDay').onclick = () => shift(-1);
 $('nextDay').onclick = () => shift(1);
-$('dayInput').onchange = (e) => { if(e.target.value){ current = e.target.value > today() ? today() : e.target.value; render(); } };
+$('dayInput').onchange = (e) => { if(e.target.value){ current = e.target.value > lastDay() ? lastDay() : e.target.value; render(); } };
 
 // ---------- toast ----------
 let toastTimer;
