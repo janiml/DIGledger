@@ -682,8 +682,10 @@ function renderSos(){
   vb.classList.toggle('on', !!von); vb.textContent = von ? 'VRAD: ' + vradOpt(von.k).label + ' · ' + clockOf(von.s) : 'VRAD';
   const o = $('officeBtn'), oon = officeActive();
   o.classList.toggle('on', !!oon); o.textContent = oon ? 'Office PF / US on · ' + clockOf(oon.s) : 'Office PF / US';
-  const w = $('helperWho'), wt = helperWhoText(current);
-  w.hidden = !wt; w.textContent = wt;
+  // Only the person on the helper shift sees the helper line (signed up for it, or marked it that day).
+  const w = $('helperWho'), wt = helperWhoText(current), me = (state.schedule && state.schedule.name || '').toLowerCase(), hn = String(helperList()[current] || '').toLowerCase();
+  const mine = helperOn(current) || (me && hn && (hn === me || hn.split(/\s+/).includes(me)));
+  w.hidden = !(wt && mine); w.textContent = wt;
   renderTrade();
 }
 // ---------- shift trades ----------
@@ -771,6 +773,8 @@ function renderGoal(){
     const st = document.createElement('div'); st.className = 'g-row'; st.style.marginTop = '7px';
     const s1 = document.createElement('span'); s1.className = 'g-status'; s1.textContent = pts ? pts + ' pts · ' + money(pay.dollars) : 'Extra work today earns ' + money(S.OFF_RATE) + ' a point';
     st.append(s1); g.append(st);
+    { const ex = dayExtras(current); if(ex.total){ const b = document.createElement('div'); b.className = 'g-basket'; const l = document.createElement('span'), r = document.createElement('span');
+      l.textContent = ex.items.map(i => i.label).join(' · '); r.textContent = money(ex.total); b.append(l, r); g.append(b); } }
     // With helper or office work the day has more than one pay basket: show each on its own line.
     if(pts && (pay.helper || pay.officeXray || pay.officeUs)){
       const basket = (label, what, dollars) => { const b = document.createElement('div'); b.className = 'g-basket';

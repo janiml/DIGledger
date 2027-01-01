@@ -39,19 +39,23 @@
   ];
   // Radiologists not paid on-site, drive or shift diff.
   const NO_EXTRAS = ['calimano', 'wolkstein'];
+  const BACKUP_FROM = '2026-12-21';
   // The day's flat pay from its schedule: { onsite, drive, diff, total, items: [{ label, dollars }] }.
   function shiftExtras(assignments, day, who) {
     const list = (assignments || []).map(a => clean(a).toUpperCase());
     const [y, m, d] = String(day).split('-').map(Number), dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
     const weekday = dow >= 1 && dow <= 5;
-    const out = { onsite: 0, drive: 0, diff: 0, total: 0, items: [] };
+    const out = { onsite: 0, drive: 0, diff: 0, backup: 0, total: 0, items: [] };
     if (NO_EXTRAS.indexOf(clean(who).toLowerCase()) >= 0) return out;
     if (list.some(a => ONSITE.test(a))) { out.onsite = ONSITE_PAY; out.items.push({ label: 'On-site', dollars: ONSITE_PAY }); }
     for (const x of DRIVES) if ((!x.who || clean(who).toLowerCase() === x.who.toLowerCase()) && list.some(a => x.re.test(a)) && x.pay > out.drive) {
       out.drive = x.pay; out.items = out.items.filter(i => !/drive/.test(i.label)); out.items.push({ label: x.label, dollars: x.pay }); }
     for (const x of DIFFS) if ((!x.weekday || weekday) && list.some(a => x.re.test(a)) && x.pay > out.diff) {
       out.diff = x.pay; out.items = out.items.filter(i => i.label !== 'Shift diff'); out.items.push({ label: 'Shift diff', dollars: x.pay }); }
-    out.total = out.onsite + out.drive + out.diff;
+    // Backup call $200, 2nd backup $100 (from the Dec 21, 2026 pay period).
+    out.backup = day < BACKUP_FROM ? 0 : list.some(a => /^BACKUP CALL\b/.test(a)) ? 200 : list.some(a => /^2ND BACKUP\b/.test(a)) ? 100 : 0;
+    if (out.backup) out.items.push({ label: out.backup === 200 ? 'Backup call' : '2nd backup', dollars: out.backup });
+    out.total = out.onsite + out.drive + out.diff + out.backup;
     return out;
   }
 

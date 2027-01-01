@@ -73,10 +73,11 @@ For each pay period (the 21st to the 20th, named for the month it ends in), the 
 four tabs, newest period first, in one tab color per period:
 - **Pay Summary <Month Year>**: that period's rates at the top, then one row per radiologist:
   shift points and pay, VRAD pay by column, helper points, shifts and pay, **On-site**, **Drive**,
-  **Shift diff**, and **Total owed**. On-site ($200: DIC Mammo, LC Hosp, LC Mammo, NFR IR, NFR Mammo,
-  NFR Hosp, VIP, INV), Drive ($75 to Lake City; Ruoss to NFR Mammo $200) and Shift diff (Mon–Fri 3-11
-  $400, Mon–Fri 5-1 $600, Sat/Sun/holiday 4-1 $600) come from the app with each day sent, from that
-  group schedule. They're paid to everyone on the schedule for each day of the period up to today,
+  **3-11**, **5-1**, **4-1**, **Backup call**, and **Total owed**. On-site ($200: DIC Mammo, LC Hosp,
+  LC Mammo, NFR IR, NFR Mammo, NFR Hosp, VIP, INV), Drive ($75 to Lake City; Ruoss to NFR Mammo $200),
+  shift diff (Mon–Fri 3-11 $400, Mon–Fri 5-1 $600, Sat/Sun/holiday 4-1 $600, each in its own column)
+  and Backup call (Backup call $200, 2nd backup $100, from the pay period that starts Dec 21, 2026)
+  come from the group schedule. They're paid to everyone on the schedule for each day of the period up to today,
   whether or not they've sent anything, so Pay Summary lists everyone owed them. The script reads
   the schedule published with the app into a **Schedule** tab (every few hours on a send, and every
   time you run **DIG Ledger → Build pay tabs**). When the schedule changes (a swap), the app's
