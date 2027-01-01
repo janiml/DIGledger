@@ -595,7 +595,7 @@ function loadSchedule(ss, force) {
   const cols = []; rows[hi].forEach((c, i) => { if (/^\d{4}-\d{2}-\d{2}$/.test(clean(c))) cols.push([i, clean(c)]); });
   const by = {};
   rows.slice(hi + 1).forEach(r => { const a = clean(r[0]); if (!a || /^[-\s]+$/.test(a)) return;
-    cols.forEach(([i, d]) => { const w = clean(r[i]); if (!w || /^-+$/.test(w) || HIDDEN_NAMES.indexOf(w.toLowerCase()) >= 0) return;
+    cols.forEach(([i, d]) => { const w = clean(String(r[i] || '').replace(/[$*]+/g, ' ')); if (!w || /^-+$/.test(w) || HIDDEN_NAMES.indexOf(w.toLowerCase()) >= 0) return;
       const k = d + '\t' + w; (by[k] = by[k] || []).push(a); }); });
   applySwaps(ss, by);
   const out = Object.keys(by).sort().map(k => { const [d, w] = k.split('\t'), list = by[k].join(', ');

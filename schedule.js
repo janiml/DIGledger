@@ -80,6 +80,7 @@
   }
 
   const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+  const cleanName = (s) => clean(String(s || '').replace(/[$*]+/g, ' '));
 
   // People on the export who don't use the ledger (PAs, locums, office staff); left out of the name list.
   const HIDDEN_NAMES = ['B Patel', 'Bossier', 'Coughlin', 'Johnson', 'Kardos', 'Landauer', 'Locum 1', 'Vistelle', 'Hardin', 'EXECUTIVE'];
@@ -98,7 +99,8 @@
       const assignment = clean(r[0]);
       if (!assignment || /^[-\s]+$/.test(assignment)) continue;
       for (const [i, d] of cols) {
-        const who = clean(r[i]);
+        // Lightning Bolt sometimes marks a name with $ signs ("$$Williams$$"): the name is what's inside.
+        const who = cleanName(r[i]);
         if (!who || /^-+$/.test(who)) continue;
         const days = byName[who] = byName[who] || {};
         (days[d] = days[d] || []).push(assignment);
